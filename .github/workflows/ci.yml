@@ -9,8 +9,6 @@ jobs:
   verify:
     name: Typecheck, Test, and Build (Node 24)
     runs-on: ubuntu-latest
-    env:
-      CAFLOW_DB_PATH: ${{ runner.temp }}/caflow-ci.sqlite
 
     steps:
       - name: Checkout repository
@@ -29,6 +27,8 @@ jobs:
         run: npm run typecheck
 
       - name: Verify idempotent migrations and demo seed
+        env:
+          CAFLOW_DB_PATH: ${{ runner.temp }}/caflow-ci.sqlite
         run: |
           npm run db:migrate
           npm run db:seed
@@ -36,6 +36,8 @@ jobs:
           npm run db:seed
 
       - name: Run integration and transaction tests
+        env:
+          CAFLOW_DB_PATH: ${{ runner.temp }}/caflow-ci.sqlite
         run: npm test
 
       - name: Build production client and server
