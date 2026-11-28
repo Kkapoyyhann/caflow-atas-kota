@@ -66,6 +66,31 @@ test('Prompt 1: migrations and demo seed are idempotent and survive restart', as
         assert.ok(reloadedBeans);
         assert.equal(reloadedBeans.warehouseQuantity, 2000);
         assert.equal(reloadedBeans.operationsQuantity, 0);
+
+        // Verify demo reset endpoint restores initial balances after a stock change
+        const transferRes = await fetch(`${srv2.baseUrl}/api/inventory/transfers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ingredientId: beans.id,
+            quantity: 500,
+            unit: 'g',
+            recordedBy: 'Gudang - Dimas',
+            receivingSection: 'Barista',
+            requestId: 'req-reset-check',
+          }),
+        });
+        assert.equal(transferRes.status, 201);
+
+        const resetRes = await fetch(`${srv2.baseUrl}/api/demo/reset`, { method: 'POST' });
+        assert.equal(resetRes.status, 200);
+
+        const afterResetInv = (await (await fetch(`${srv2.baseUrl}/api/inventory`)).json()) as {
+          items: Array<{ code: string; warehouseQuantity: number; operationsQuantity: number }>;
+        };
+        const resetBeans = afterResetInv.items.find((i) => i.code === 'ING-BEANS-01')!;
+        assert.equal(resetBeans.warehouseQuantity, 2000);
+        assert.equal(resetBeans.operationsQuantity, 0);
       } finally {
         await srv2.close();
       }

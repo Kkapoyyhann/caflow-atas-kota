@@ -301,6 +301,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getHealth: () => requestJson<HealthResponse>('/api/health'),
+  resetDemoData: () =>
+    requestJson<{ status: string; message: string; ingredientsSeeded: number; menusSeeded: number }>(
+      '/api/demo/reset',
+      { method: 'POST' },
+    ),
   getInventory: () => requestJson<{ datasetLabel: string; items: InventoryItem[] }>('/api/inventory'),
   getMovements: (params?: { movementType?: string; limit?: number }) => {
     const search = new URLSearchParams();

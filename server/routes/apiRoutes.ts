@@ -1,5 +1,6 @@
 import express from 'express';
 import type { DatabaseSync } from 'node:sqlite';
+import { resetDemoDatabase } from '../db/seed.js';
 import {
   listInventory,
   listStockMovements,
@@ -47,6 +48,16 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       serverTimeUtc: nowUtc,
       serverTimeWib: formatUtcToWibDateTime(nowUtc),
       todayWib: getTodayWibDate(),
+    });
+  });
+
+  router.post('/demo/reset', (_req, res) => {
+    const summary = resetDemoDatabase(db);
+    res.json({
+      status: 'ok',
+      message:
+        'Data simulasi berhasil dikembalikan ke kondisi awal (Biji Kopi House Blend 2.000 g Gudang / 0 g Operasional).',
+      ...summary,
     });
   });
 

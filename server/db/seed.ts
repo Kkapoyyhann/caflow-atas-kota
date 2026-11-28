@@ -31,6 +31,14 @@ export const DEMO_INGREDIENTS: DemoIngredientSeed[] = [
     operationsQuantity: 0,
   },
   {
+    code: 'ING-SINGLE-01',
+    name: 'Biji Kopi Single Origin (V60)',
+    baseUnit: 'g',
+    lowStockThreshold: 150,
+    warehouseQuantity: 1500,
+    operationsQuantity: 300,
+  },
+  {
     code: 'ING-MILK-01',
     name: 'Susu UHT Full Cream',
     baseUnit: 'ml',
@@ -47,12 +55,12 @@ export const DEMO_INGREDIENTS: DemoIngredientSeed[] = [
     operationsQuantity: 500,
   },
   {
-    code: 'ING-CUP-01',
-    name: 'Gelas Cup 12oz',
-    baseUnit: 'pcs',
-    lowStockThreshold: 25,
-    warehouseQuantity: 200,
-    operationsQuantity: 50,
+    code: 'ING-SYRUP-01',
+    name: 'Sirup Vanilla & Hazelnut',
+    baseUnit: 'ml',
+    lowStockThreshold: 200,
+    warehouseQuantity: 1500,
+    operationsQuantity: 400,
   },
   {
     code: 'ING-MATCHA-01',
@@ -63,12 +71,36 @@ export const DEMO_INGREDIENTS: DemoIngredientSeed[] = [
     operationsQuantity: 150,
   },
   {
+    code: 'ING-TEA-01',
+    name: 'Daun Teh & Citrus Blend',
+    baseUnit: 'g',
+    lowStockThreshold: 80,
+    warehouseQuantity: 800,
+    operationsQuantity: 200,
+  },
+  {
+    code: 'ING-CUP-01',
+    name: 'Gelas Cup 12oz',
+    baseUnit: 'pcs',
+    lowStockThreshold: 25,
+    warehouseQuantity: 200,
+    operationsQuantity: 50,
+  },
+  {
     code: 'ING-CROIS-01',
     name: 'Croissant Butter (Frozen)',
     baseUnit: 'pcs',
     lowStockThreshold: 5,
     warehouseQuantity: 30,
     operationsQuantity: 10,
+  },
+  {
+    code: 'ING-CAKE-01',
+    name: 'Burnt Cheesecake Slice',
+    baseUnit: 'pcs',
+    lowStockThreshold: 4,
+    warehouseQuantity: 20,
+    operationsQuantity: 8,
   },
 ];
 
@@ -81,14 +113,70 @@ export const DEMO_MENUS: DemoMenuSeed[] = [
     recipe: [{ ingredientCode: 'ING-BEANS-01', quantityBase: 18 }],
   },
   {
+    code: 'MNU-LATTE-01',
+    name: 'Cafe Latte',
+    category: 'Kopi',
+    priceIdr: 28000,
+    recipe: [
+      { ingredientCode: 'ING-BEANS-01', quantityBase: 18 },
+      { ingredientCode: 'ING-MILK-01', quantityBase: 150 },
+      { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
+    ],
+  },
+  {
+    code: 'MNU-CAPPU-01',
+    name: 'Cappuccino',
+    category: 'Kopi',
+    priceIdr: 28000,
+    recipe: [
+      { ingredientCode: 'ING-BEANS-01', quantityBase: 18 },
+      { ingredientCode: 'ING-MILK-01', quantityBase: 120 },
+      { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
+    ],
+  },
+  {
+    code: 'MNU-V60-01',
+    name: 'Manual Brew V60',
+    category: 'Kopi',
+    priceIdr: 26000,
+    recipe: [
+      { ingredientCode: 'ING-SINGLE-01', quantityBase: 15 },
+      { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
+    ],
+  },
+  {
     code: 'MNU-KOPSUS-01',
     name: 'Es Kopi Susu Atas Kota',
-    category: 'Kopi',
+    category: 'Signature',
     priceIdr: 22000,
     recipe: [
       { ingredientCode: 'ING-BEANS-01', quantityBase: 18 },
       { ingredientCode: 'ING-MILK-01', quantityBase: 120 },
       { ingredientCode: 'ING-AREN-01', quantityBase: 25 },
+      { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
+    ],
+  },
+  {
+    code: 'MNU-HAZEL-01',
+    name: 'Hazelnut Iced Coffee',
+    category: 'Signature',
+    priceIdr: 26000,
+    recipe: [
+      { ingredientCode: 'ING-BEANS-01', quantityBase: 18 },
+      { ingredientCode: 'ING-MILK-01', quantityBase: 120 },
+      { ingredientCode: 'ING-SYRUP-01', quantityBase: 20 },
+      { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
+    ],
+  },
+  {
+    code: 'MNU-VANILLA-01',
+    name: 'Vanilla Latte',
+    category: 'Signature',
+    priceIdr: 27000,
+    recipe: [
+      { ingredientCode: 'ING-BEANS-01', quantityBase: 18 },
+      { ingredientCode: 'ING-MILK-01', quantityBase: 130 },
+      { ingredientCode: 'ING-SYRUP-01', quantityBase: 20 },
       { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
     ],
   },
@@ -104,11 +192,41 @@ export const DEMO_MENUS: DemoMenuSeed[] = [
     ],
   },
   {
+    code: 'MNU-LEMONTEA-01',
+    name: 'Iced Citrus Lemon Tea',
+    category: 'Mocktail',
+    priceIdr: 22000,
+    recipe: [
+      { ingredientCode: 'ING-TEA-01', quantityBase: 8 },
+      { ingredientCode: 'ING-SYRUP-01', quantityBase: 20 },
+      { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
+    ],
+  },
+  {
+    code: 'MNU-MOCKTAIL-01',
+    name: 'Citrus Coffee Mocktail',
+    category: 'Mocktail',
+    priceIdr: 28000,
+    recipe: [
+      { ingredientCode: 'ING-SINGLE-01', quantityBase: 15 },
+      { ingredientCode: 'ING-TEA-01', quantityBase: 8 },
+      { ingredientCode: 'ING-SYRUP-01', quantityBase: 15 },
+      { ingredientCode: 'ING-CUP-01', quantityBase: 1 },
+    ],
+  },
+  {
     code: 'MNU-CROIS-01',
     name: 'Croissant Hangat',
     category: 'Makanan',
     priceIdr: 24000,
     recipe: [{ ingredientCode: 'ING-CROIS-01', quantityBase: 1 }],
+  },
+  {
+    code: 'MNU-CHEESE-01',
+    name: 'Burnt Cheesecake Slice',
+    category: 'Makanan',
+    priceIdr: 32000,
+    recipe: [{ ingredientCode: 'ING-CAKE-01', quantityBase: 1 }],
   },
 ];
 
@@ -182,6 +300,35 @@ export function seedDemoData(db: DatabaseSync): {
   });
 
   return { ingredientsSeeded, menusSeeded };
+}
+
+/**
+ * Resets all simulated demo records back to the pristine initial balances
+ * (useful during repeated classroom demo rehearsals).
+ */
+export function resetDemoDatabase(db: DatabaseSync): {
+  ingredientsSeeded: number;
+  menusSeeded: number;
+} {
+  runImmediateTransaction(db, () => {
+    db.exec(`
+      DELETE FROM kitchen_tickets;
+      DELETE FROM payments;
+      DELETE FROM stock_reservations;
+      DELETE FROM order_recipe_snapshots;
+      DELETE FROM order_items;
+      DELETE FROM orders;
+      DELETE FROM shifts;
+      DELETE FROM stock_movements;
+      DELETE FROM inventory_balances;
+      DELETE FROM recipe_lines;
+      DELETE FROM menu_items;
+      DELETE FROM ingredients;
+      DELETE FROM sqlite_sequence;
+    `);
+  });
+
+  return seedDemoData(db);
 }
 
 const isDirectRun =

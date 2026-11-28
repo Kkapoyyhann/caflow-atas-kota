@@ -29,6 +29,7 @@ export function CashierPage({ activeShift, onNavigate, onDataChanged }: CashierP
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
+  const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [cashierAlias, setCashierAlias] = useState<string>('Kasir - Nadia');
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -76,9 +77,17 @@ export function CashierPage({ activeShift, onNavigate, onDataChanged }: CashierP
   }, [menus]);
 
   const visibleMenus = useMemo(() => {
-    if (selectedCategory === 'Semua') return menus;
-    return menus.filter((m) => m.category === selectedCategory);
-  }, [menus, selectedCategory]);
+    const query = searchQuery.trim().toLowerCase();
+    return menus.filter((m) => {
+      const matchCat = selectedCategory === 'Semua' || m.category === selectedCategory;
+      const matchQuery =
+        query === '' ||
+        m.name.toLowerCase().includes(query) ||
+        m.code.toLowerCase().includes(query) ||
+        m.category.toLowerCase().includes(query);
+      return matchCat && matchQuery;
+    });
+  }, [menus, selectedCategory, searchQuery]);
 
   const cartTotal = useMemo(
     () => cart.reduce((sum, entry) => sum + entry.menu.priceIdr * entry.quantity, 0),
@@ -365,68 +374,107 @@ export function CashierPage({ activeShift, onNavigate, onDataChanged }: CashierP
           <section className="card" aria-labelledby="menu-catalog-heading">
             <div className="card-header">
               <div>
-                <h2 id="menu-catalog-heading">Daftar Menu</h2>
+                <h2 id="menu-catalog-heading">Daftar Menu ({visibleMenus.length})</h2>
                 <p className="muted-text">
                   Harga &amp; resep diambil dari server. Porsi tersedia mengikuti stok operasional
                   bersih.
                 </p>
               </div>
-              <div className="segmented" role="group" aria-label="Filter kategori menu">
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    className={selectedCategory === cat ? 'active' : ''}
-                    onClick={() => setSelectedCategory(cat)}
-                  >
-                    {cat}
-                  </button>
-                ))}
+              <div className="form-field" style={{ minWidth: '210px', flex: '0 1 240px' }}>
+                <label htmlFor="cashier-search" className="sr-only">
+                  Cari menu atau kode
+                </label>
+                <input
+                  id="cashier-search"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari menu atau kode..."
+                />
               </div>
             </div>
 
-            <div className="menu-grid">
-              {visibleMenus.map((menu) => {
-                const isAvailable = menu.maxServingsAvailable > 0;
-                return (
-                  <article className="menu-card" key={menu.id}>
-                    <div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          gap: '0.4rem',
-                          alignItems: 'flex-start',
-                        }}
-                      >
-                        <h3 className="menu-card-title">{menu.name}</h3>
-                        <span className={`badge ${isAvailable ? 'badge-ok' : 'badge-out'}`}>
-                          {isAvailable ? `${menu.maxServingsAvailable} porsi` : 'Stok Habis'}
-                        </span>
-                      </div>
-                      <div className="menu-price">{formatIdr(menu.priceIdr)}</div>
-                      <div className="muted-text" style={{ marginTop: '0.35rem' }}>
-                        Resep:{' '}
-                        {menu.recipe
-                          .map(
-                            (r) =>
-                              `${r.ingredientName} (${formatQuantity(r.quantityBase, r.baseUnit)})`,
-                          )
-                          .join(', ')}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      className={isAvailable ? 'btn btn-secondary btn-block' : 'btn btn-ghost btn-block'}
-                      onClick={() => addToCart(menu)}
-                    >
-                      {isAvailable ? '+ Tambah ke Keranjang' : '+ Tambah (Cek Stok Saat Checkout)'}
-                    </button>
-                  </article>
-                );
-              })}
+            <div className="segmented" role="group" aria-label="Filter kategori menu" style={{ marginBottom: '0.95rem' }}>
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={selectedCategory === cat ? 'active' : ''}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
             </div>
+
+            {visibleMenus.length === 0 ? (
+              <div className="state-box">
+                <h3>Menu Tidak Ditemukan</h3>
+                <p>
+                  Tidak ada menu yang cocok dengan pencarian <strong>&ldquo;{searchQuery}&rdquo;</strong>.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedCategory('Semua');
+                  }}
+                >
+                  Reset Pencarian
+                </button>
+              </div>
+            ) : (
+              <div className="menu-grid">
+                {visibleMenus.map((menu) => {
+                  const isAvailable = menu.maxServingsAvailable > 0;
+                  return (
+                    <article className="menu-card" key={menu.id}>
+                      <div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            gap: '0.4rem',
+                            alignItems: 'flex-start',
+                          }}
+                        >
+                          <div>
+                            <div className="muted-text mono" style={{ fontSize: '0.73rem' }}>
+                              {menu.code}
+                            </div>
+                            <h3 className="menu-card-title">{menu.name}</h3>
+                          </div>
+                          <span className={`badge ${isAvailable ? 'badge-ok' : 'badge-out'}`}>
+                            {isAvailable ? `${menu.maxServingsAvailable} porsi` : 'Stok Habis'}
+                          </span>
+                        </div>
+                        <div className="menu-price">{formatIdr(menu.priceIdr)}</div>
+                        <div className="muted-text" style={{ marginTop: '0.35rem' }}>
+                          Resep:{' '}
+                          {menu.recipe
+                            .map(
+                              (r) =>
+                                `${r.ingredientName} (${formatQuantity(r.quantityBase, r.baseUnit)})`,
+                            )
+                            .join(', ')}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className={
+                          isAvailable ? 'btn btn-secondary btn-block' : 'btn btn-ghost btn-block'
+                        }
+                        onClick={() => addToCart(menu)}
+                      >
+                        {isAvailable ? '+ Tambah ke Keranjang' : '+ Tambah (Cek Stok Saat Checkout)'}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Receipt-styled Cart & Checkout */}

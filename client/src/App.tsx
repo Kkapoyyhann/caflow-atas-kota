@@ -5,9 +5,11 @@ import {
   IconCashier,
   IconInventory,
   IconKitchen,
+  IconRefresh,
   IconReport,
   IconShift,
 } from './components/Icons';
+import { Modal } from './components/Modal';
 import { InventoryPage } from './pages/InventoryPage';
 import { CashierPage } from './pages/CashierPage';
 import { KitchenPage } from './pages/KitchenPage';
@@ -39,6 +41,10 @@ export function App() {
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [activeKitchenCount, setActiveKitchenCount] = useState(0);
   const [lowStockCount, setLowStockCount] = useState(0);
+  const [resetEpoch, setResetEpoch] = useState(0);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   const navigate = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -79,6 +85,21 @@ export function App() {
     void refreshShellContext();
   }, [refreshShellContext]);
 
+  async function handleConfirmResetDemo() {
+    setResetting(true);
+    setResetError(null);
+    try {
+      await api.resetDemoData();
+      setResetModalOpen(false);
+      setResetEpoch((n) => n + 1);
+      await refreshShellContext();
+    } catch {
+      setResetError('Gagal mereset data simulasi. Pastikan server lokal sedang berjalan.');
+    } finally {
+      setResetting(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       {/* Unified responsive rail: Left sidebar on desktop, sticky top bar on tablet/phone */}
@@ -91,6 +112,7 @@ export function App() {
             <div className="brand-copy">
               <span className="brand-title">Caflow</span>
               <span className="brand-subtitle">Atas Kota Coffee &amp; Space</span>
+              <span className="brand-location">Patemon, Gunungpati • Semarang</span>
             </div>
           </div>
           <span className="badge badge-sim">Data simulasi</span>
@@ -159,11 +181,23 @@ export function App() {
               <strong className="mono">{health.todayWib}</strong>
             </div>
           )}
+
+          <button
+            type="button"
+            className="rail-reset-btn"
+            onClick={() => {
+              setResetError(null);
+              setResetModalOpen(true);
+            }}
+          >
+            <IconRefresh size={13} />
+            <span>Reset Data Simulasi</span>
+          </button>
         </div>
       </aside>
 
       <div className="app-body">
-        <main className="main-content">
+        <main className="main-content" key={resetEpoch}>
           {activeTab === 'inventori' && (
             <InventoryPage onInventoryChanged={() => void refreshShellContext()} />
           )}
@@ -190,11 +224,51 @@ export function App() {
         </main>
 
         <footer className="app-footer">
-          <span>Caflow — Atas Kota Coffee &amp; Space</span>
+          <span>Caflow — Atas Kota Coffee &amp; Space (Patemon, Gunungpati • Semarang)</span>
           <span aria-hidden="true">·</span>
           <span>Data simulasi &amp; pembayaran simulasi (localhost)</span>
         </footer>
       </div>
+
+      <Modal
+        open={resetModalOpen}
+        title="Reset Data Simulasi"
+        subtitle="Kembalikan seluruh data latihan ke kondisi awal demo."
+        onClose={() => {
+          if (!resetting) setResetModalOpen(false);
+        }}
+      >
+        <div className="form-stack">
+          <p className="muted-text" style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+            Tindakan ini akan menghapus riwayat mutasi, shift, pesanan, dan tiket dapur lokal lalu
+            mengisi ulang saldo awal simulasi (termasuk{' '}
+            <strong>Biji Kopi House Blend 2.000 g Gudang / 0 g Operasional</strong>).
+          </p>
+          {resetError && (
+            <div className="alert alert-error" role="alert" style={{ marginBottom: 0 }}>
+              {resetError}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={resetting}
+              onClick={() => setResetModalOpen(false)}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={resetting}
+              onClick={() => void handleConfirmResetDemo()}
+            >
+              {resetting ? 'Mereset...' : 'Ya, Kembalikan ke Awal'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
