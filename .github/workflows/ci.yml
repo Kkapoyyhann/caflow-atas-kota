@@ -1,0 +1,42 @@
+name: Caflow CI
+
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+
+jobs:
+  verify:
+    name: Typecheck, Test, and Build (Node 24)
+    runs-on: ubuntu-latest
+    env:
+      CAFLOW_DB_PATH: ${{ runner.temp }}/caflow-ci.sqlite
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies from lockfile
+        run: npm ci
+
+      - name: Run TypeScript checks
+        run: npm run typecheck
+
+      - name: Verify idempotent migrations and demo seed
+        run: |
+          npm run db:migrate
+          npm run db:seed
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Run integration and transaction tests
+        run: npm test
+
+      - name: Build production client and server
+        run: npm run build
