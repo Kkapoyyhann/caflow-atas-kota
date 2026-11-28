@@ -1,0 +1,65 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import type { DatabaseSync } from 'node:sqlite';
+import { createApiRouter } from './routes/apiRoutes.js';
+import { isAppError } from './utils/errors.js';
+
+export function createApp(db: DatabaseSync, options: { staticClientDir?: string } = {}) {
+  const app = express();
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.use('/api', createApiRouter(db));
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: 'Endpoint API tidak ditemukan.',
+      code: 'NOT_FOUND',
+    });
+  });
+
+  // Serve built client when present (production build / single-process demo).
+  const clientDir = options.staticClientDir ?? path.resolve(process.cwd(), 'dist/client');
+  if (fs.existsSync(path.join(clientDir, 'index.html'))) {
+    app.use(express.static(clientDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(clientDir, 'index.html'));
+    });
+  }
+
+  // Centralized error handler returning structured Indonesian error payloads.
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      if (isAppError(err)) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          code: err.code,
+          ...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {}),
+        });
+        return;
+      }
+
+      if (err instanceof SyntaxError && 'body' in err) {
+        res.status(400).json({
+          error: 'Format JSON permintaan tidak valid.',
+          code: 'INVALID_JSON',
+        });
+        return;
+      }
+
+      console.error('Unhandled server error:', err);
+      res.status(500).json({
+        error: 'Terjadi kesalahan pada server. Silakan coba lagi.',
+        code: 'INTERNAL_SERVER_ERROR',
+      });
+    },
+  );
+
+  return app;
+}
