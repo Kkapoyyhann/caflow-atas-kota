@@ -1,136 +1,142 @@
-# Caflow — Prototipe Operasional Atas Kota Coffee & Space
+# Caflow — Sistem Operasional & Penelusuran Stok Kafe
 
-> **Catatan:** Seluruh data menu, harga, resep, saldo stok, alias karyawan, dan pembayaran di proyek ini adalah **Data simulasi** untuk keperluan tugas proyek kelompok universitas. Tidak ada catatan operasional rahasia kafe yang dikumpulkan atau disimpan.
+**Caflow** adalah prototipe aplikasi web operasional untuk **Atas Kota Coffee & Space** yang menghubungkan pencatatan stok gudang, stok operasional bar/dapur, kasir, antrean dapur (*kitchen*), shift, hingga laporan harian berbasis zona waktu **WIB (`Asia/Jakarta`)**.
 
-## 1. Tujuan & Latar Belakang
+Proyek ini berangkat dari kebutuhan nyata di lapangan: bahan baku yang berpindah dari gudang ke area bar atau dapur sering kali sulit ditelusuri kembali saat mencocokkan stok harian dengan angka penjualan. Caflow menyatukan pencatatan perpindahan bahan dan pemakaian resep penjualan dalam satu alur data yang konsisten.
 
-Caflow adalah prototipe aplikasi web lokal untuk membantu alur operasional **Atas Kota Coffee & Space** (Indonesia). Berdasarkan hasil wawancara kelompok kami dengan staf kafe, salah satu kendala nyata di lapangan adalah **bahan baku yang diambil dari gudang menuju bar atau dapur sulit ditelusuri** — sehingga menyulitkan pencocokan stok harian dengan penjualan.
-
-Prototipe ini mendemonstrasikan alur utuh dari hulu ke hilir:
-
-1. **Gudang → Operasional (Inventori)**: Staf gudang mencatat penerimaan stok dan mentransfer bahan ke bagian **Barista** atau **Kitchen** dengan referensi tunggal dalam satu transaksi atomik.
-2. **Kasir & Pembayaran Simulasi**: Kasir membuka shift, memproses checkout (reservasi stok operasional secara atomik), lalu menyelesaikan pembayaran simulasi (Tunai, Transfer, atau QRIS).
-3. **Kitchen / Bar**: Tiket dapur dibuat otomatis hanya untuk pesanan lunas dan bergerak berurutan `Menunggu → Diproses → Siap → Selesai` tanpa pernah memotong stok dua kali.
-4. **Laporan Owner (WIB)**: Pemilik dapat menelusuri transaksi lunas, penjualan kotor, pemakaian bahan berdasarkan resep (terpisah dari transfer gudang), ringkasan tutup shift, serta mengunduh laporan Excel harian dan rekap bulanan.
+> **Catatan Data:** Proyek ini merupakan prototipe akademik. Seluruh daftar menu, harga, takaran resep, saldo stok, alias staf, dan transaksi pembayaran menggunakan **Data simulasi** — tidak ada catatan operasional rahasia kafe yang disimpan di repositori ini.
 
 ---
 
-## 2. Stack & Lingkungan Terverifikasi
+## Fitur Utama
 
-* **Runtime terverifikasi**: Node.js `v24.21.0` (`>=24.0.0`, memakai driver **`node:sqlite`** bawaan tanpa kompilasi C++ tambahan)
-* **Package manager**: `npm` `11.19.0` (satu `package.json` & `package-lock.json`)
-* **Frontend**: React 19, TypeScript, Vite 6, CSS biasa bertema *Alabaster & Deep Burgundy* (`#790D16`), serta font *self-hosted* (`Plus Jakarta Sans`, `Fraunces`, `JetBrains Mono` via `@fontsource-variable/*`) agar tetap tampil optimal saat offline (`client/`)
-* **Backend**: Satu proses Express API + TypeScript (`server/`)
-* **Database**: SQLite tersimpan di disk (`data/caflow.sqlite`, tidak masuk Git), memakai *parameterized SQL*, *foreign keys*, *unique business codes*, dan *nonnegative balance checks*
-* **Ekspor Excel**: `exceljs` (sumber perhitungan yang sama dengan layar Laporan)
-* **Zona waktu**: Timestamp disimpan dalam **UTC** dan ditampilkan serta dikelompokkan dalam **WIB (`Asia/Jakarta`, UTC+7)**
+* **Inventori Gudang & Operasional**
+  * Memisahkan saldo **Gudang** dan **Stok Operasional** secara berdampingan, lengkap dengan tampilan stok tereservasi dan stok siap jual (*tersedia*).
+  * Pencatatan **Penerimaan Gudang** dan **Transfer Gudang → Operasional** dengan atribusi bagian penerima (**Barista** atau **Kitchen**) serta satu kode referensi audit (`TRF-...` / `RCV-...`).
+  * Konversi satuan otomatis (`kg → g`, `L → ml`) dengan validasi satuan dan penolakan angka pecahan untuk satuan `pcs`.
+  * Transaksi atomik (`BEGIN IMMEDIATE`) dan proteksi idempotensi (`requestId`) untuk mencegah pemotongan ganda atau saldo negatif.
+* **Shift & Kasir (POS Simulasi)**
+  * Pembukaan dan penutupan shift kasir; shift tidak dapat ditutup selama masih ada pembayaran tertunda, dan ringkasan angka saat penutupan disimpan sebagai *snapshot* permanen.
+  * Katalog harga dan resep dikelola dari server. Saat *checkout*, sistem membekukan harga/resep dan mereservasi stok operasional secara atomik agar dua pesanan bersamaan tidak dapat mengambil porsi terakhir yang sama.
+  * Mendukung pembayaran simulasi **Tunai** (dengan hitung kembalian otomatis), **Transfer**, dan **QRIS**. Pembayaran gagal/batal melepaskan reservasi stok tanpa mencatat omzet maupun tiket dapur.
+* **Antrean Kitchen & Bar**
+  * Tiket dapur (`KTC-...`) dibuat otomatis untuk pesanan lunas dan bergerak berurutan: `Menunggu → Diproses → Siap → Selesai`, lengkap dengan waktu perpindahan (WIB) dan alias petugas, tanpa pernah memotong stok ulang.
+* **Laporan Harian WIB & Ekspor Excel**
+  * Ringkasan transaksi lunas, total item terjual, penjualan kotor, penjualan per menu, serta pemakaian bahan dari resep — dipisahkan secara tegas dari mutasi transfer gudang.
+  * Unduhan **Excel (`.xlsx`)** untuk *Detail Penjualan Harian*, *Ringkasan Harian*, dan *Rekap Bulanan* yang bersumber dari fungsi perhitungan yang sama dengan tampilan layar.
 
 ---
 
-## 3. Cara Menjalankan Lokal (Termasuk Windows PowerShell)
+## Teknologi yang Digunakan
 
-> **Catatan Windows PowerShell:** Jika `npm` diblokir oleh *PowerShell Execution Policy* (`npm.ps1 cannot be loaded`), gunakan **`npm.cmd`** seperti pada contoh di bawah. Di macOS/Linux atau Git Bash, ganti `npm.cmd` dengan `npm`.
+| Lapisan | Teknologi |
+| :--- | :--- |
+| **Runtime** | Node.js `v24.21.0` (`>= 24.0.0`, memakai driver SQLite bawaan `node:sqlite`) |
+| **Frontend** | React 19, TypeScript, Vite 6, CSS biasa (*Alabaster & Deep Burgundy*), font *self-hosted* (`Plus Jakarta Sans`, `Fraunces`, `JetBrains Mono`) |
+| **Backend** | Express 4 (satu proses API + penyajian build klien pada mode produksi) |
+| **Database** | SQLite di disk (`data/caflow.sqlite`, tidak masuk Git), *parameterized SQL*, *foreign keys*, *unique constraints*, dan `CHECK (quantity >= 0)` |
+| **Ekspor** | `exceljs` |
+| **Pengujian** | `node:test` + `tsx` terhadap database SQLite sementara yang terisolasi |
+
+---
+
+## Struktur Proyek
+
+```text
+caflow/
+├── client/                      # Aplikasi web React + TypeScript + Vite
+│   └── src/
+│       ├── api/                 # Klien HTTP API
+│       ├── components/          # Komponen bersama (Modal aksesibel, ikon SVG)
+│       ├── pages/               # InventoryPage, CashierPage, KitchenPage, ShiftPage, ReportPage
+│       └── styles/              # Stylesheet utama (responsif desktop & mobile)
+├── server/                      # Express API, migrasi SQLite, dan layanan bisnis
+│   ├── db/
+│   │   ├── connection.ts        # Koneksi node:sqlite & helper transaksi BEGIN IMMEDIATE
+│   │   ├── migrate.ts           # Runner migrasi SQL berversi
+│   │   ├── migrations/          # 001–003 skema inventori, mutasi, shift, POS, kitchen
+│   │   └── seed.ts              # Seed data simulasi idempoten
+│   ├── routes/                  # HTTP handler tipis (/api/*)
+│   ├── services/                # Aturan transaksi: inventory, shift, cashier, kitchen, report, excel
+│   └── utils/                   # Konversi satuan, zona waktu WIB, kode referensi, error
+├── tests/                       # Tes integrasi DB, HTTP, konkurensi, dan validasi Excel
+└── .github/workflows/ci.yml     # Pipeline CI (typecheck, migrasi/seed, test, build)
+```
+
+---
+
+## Memulai di Lokal
+
+> **Catatan Windows PowerShell:** Jika `npm` terblokir oleh *PowerShell Execution Policy* (`npm.ps1 cannot be loaded`), jalankan menggunakan **`npm.cmd`** seperti pada contoh berikut. Di macOS/Linux atau Git Bash, cukup gunakan `npm`.
 
 ```powershell
 # 1. Pasang dependensi sesuai lockfile
 npm.cmd ci
 
-# 2. Jalankan migrasi database SQLite berversi
+# 2. Jalankan migrasi database SQLite
 npm.cmd run db:migrate
 
-# 3. Isi data simulasi (aman dijalankan berulang / idempoten)
+# 3. Isi katalog & saldo awal simulasi (aman dijalankan berulang / idempoten)
 npm.cmd run db:seed
 
-# 4. Jalankan mode pengembangan (API di localhost:3001 + UI di localhost:5173)
+# 4. Jalankan mode pengembangan (API localhost:3001 + UI localhost:5173)
 npm.cmd run dev
 ```
 
-Buka browser ke:
-* **Mode pengembangan**: `http://127.0.0.1:5173` (atau `http://localhost:5173`)
-* **Mode produksi (satu proses)**:
-  ```powershell
-  npm.cmd run build
-  npm.cmd start
-  ```
-  Lalu buka `http://127.0.0.1:3001`.
+Setelah server berjalan, buka **`http://127.0.0.1:5173`** di browser.
 
-Aplikasi mengikat ke `127.0.0.1` (`localhost`) secara default. Lokasi file database bisa diubah melalui variabel lingkungan `CAFLOW_DB_PATH` (lihat `.env.example`).
-
----
-
-## 4. Data Simulasi & Fixture Penerimaan
-
-Perintah `npm.cmd run db:seed` bersifat **idempoten** (menjalankannya dua kali tidak menggandakan saldo). Fixture utama untuk verifikasi demo kelas:
-
-* **Bahan uji utama**: `Biji Kopi House Blend` (`ING-BEANS-01`)
-  * Saldo awal **Gudang**: `2.000 g`
-  * Saldo awal **Operasional**: `0 g`
-* **Menu uji utama**: `Americano Demo` (`MNU-AMERICANO-01`)
-  * Harga simulasi: **`Rp15.000`**
-  * Resep sederhana untuk verifikasi: **`18 g`** Biji Kopi House Blend per gelas
-* Katalog simulasi tambahan (Susu UHT Full Cream, Sirup Gula Aren, Gelas Cup 12oz, Bubuk Matcha, Croissant, serta menu pendukung) juga disediakan agar layar Kasir dan Inventori realistis.
-
----
-
-## 5. Perintah Verifikasi
+Untuk menjalankan versi build produksi dalam satu proses:
 
 ```powershell
-# Pemeriksaan tipe TypeScript (server & client)
+npm.cmd run build
+npm.cmd start
+```
+
+Lalu buka **`http://127.0.0.1:3001`**. Secara default server hanya mengikat ke `127.0.0.1` (`localhost`). Lokasi file SQLite dapat diatur lewat variabel lingkungan `CAFLOW_DB_PATH` (lihat `.env.example`).
+
+---
+
+## Data Simulasi & Contoh Alur Penggunaan
+
+Perintah `npm.cmd run db:seed` bersifat **idempoten** (menjalankannya ulang tidak menggandakan saldo). Data bawaan menyertakan katalog bahan dan menu simulasi, termasuk pasangan uji sederhana:
+
+* **Biji Kopi House Blend** (`ING-BEANS-01`): saldo awal `2.000 g` di Gudang dan `0 g` di Operasional.
+* **Americano Demo** (`MNU-AMERICANO-01`): harga `Rp15.000` dengan resep `18 g` biji kopi per gelas.
+* Katalog tambahan: Susu UHT Full Cream, Sirup Gula Aren, Gelas Cup 12oz, Bubuk Matcha, Croissant Butter, serta menu pendukungnya.
+
+**Contoh alur penelusuran end-to-end:**
+1. **Inventori**: Transfer `1 kg` Biji Kopi House Blend ke **Barista** → saldo menjadi `1.000 g` Gudang dan `1.000 g` Operasional, tercatat sebagai dua baris mutasi berpasangan (`transfer_out` dan `transfer_in`) dalam satu referensi `TRF-...`.
+2. **Shift & Kasir**: Buka shift, lalu *checkout* `2` gelas Americano Demo (`Rp30.000`) → `36 g` direservasi (`964 g` tersedia). Setelah pembayaran simulasi dikonfirmasi, reservasi menjadi `0 g`, stok Operasional menjadi `964 g`, Gudang tetap `1.000 g`, dan terbentuk satu tiket dapur (`KTC-...`).
+3. **Kitchen**: Perbarui status tiket `Menunggu → Diproses → Siap → Selesai` — stok operasional tetap `964 g`.
+4. **Laporan**: Pilih tanggal WIB terkait → menampilkan `1` transaksi lunas, `2` item terjual, `Rp30.000` penjualan kotor, dan `36 g` pemakaian resep (terpisah dari transfer `1.000 g`), cocok dengan hasil ekspor `.xlsx`.
+
+---
+
+## Pengujian & Verifikasi
+
+```powershell
+# Periksa tipe TypeScript (server & client)
 npm.cmd run typecheck
 
-# Tes integrasi database & HTTP (memakai database SQLite sementara yang terisolasi)
+# Jalankan seluruh tes integrasi & transaksi pada database SQLite sementara
 npm.cmd test
 
 # Build produksi (dist/server & dist/client)
 npm.cmd run build
-
-# Verifikasi idempotensi migrasi dan seed
-npm.cmd run db:migrate; npm.cmd run db:seed; npm.cmd run db:migrate; npm.cmd run db:seed
 ```
 
-Cakupan tes otomatis di `tests/`:
-* `tests/01-migrations-and-seed.test.ts`: Idempotensi migrasi & seed ganda, endpoint `/api/health` & `/api/inventory`, persistensi setelah buka ulang DB.
-* `tests/02-inventory-transfer.test.ts`: Transfer `1 kg` biji kopi ke Barista (`1.000 g / 1.000 g`), retry dengan `requestId` yang sama tanpa pemotongan ganda, penolakan transfer `1.001 g`, penerimaan gudang, konversi `kg`/`L`, serta penolakan satuan tidak cocok & pecahan `pcs`.
-* `tests/03-cashier-payment-kitchen.test.ts`: Checkout 2 Americano Demo (`36 g` reservasi, `964 g` tersedia), blokir tutup shift saat ada pembayaran tertunda, validasi uang tunai kurang, konfirmasi pembayaran idempoten, alur Kitchen tanpa potong stok ulang, pelepasan reservasi pada pembayaran gagal, dan snapshot tutup shift.
-* `tests/04-reports-and-excel.test.ts`: Laporan harian WIB, pemisahan transfer vs pemakaian resep, transaksi tepat setelah tengah malam WIB (`00:05 WIB`), serta pembacaan balik file `.xlsx` dengan `exceljs` untuk mencocokkan nilai sel dengan API.
-* `tests/05-e2e-concurrency-and-restart.test.ts`: Alur HTTP penuh, dua checkout paralel memperebutkan porsi terakhir (`18 g`), serta persistensi penuh setelah server dimatikan dan dinyalakan kembali.
+Ringkasan cakupan pengujian di direktori `tests/`:
+* `01-migrations-and-seed.test.ts` — idempotensi migrasi & seed ganda, endpoint `/api/health` & `/api/inventory`, serta persistensi data.
+* `02-inventory-transfer.test.ts` — transfer gudang ke operasional, retry idempoten (`requestId`), penolakan saldo tidak cukup, konversi unit `kg`/`L`, serta validasi satuan dan pecahan `pcs`.
+* `03-cashier-payment-kitchen.test.ts` — reservasi stok saat *checkout*, blokir tutup shift dengan pembayaran tertunda, konfirmasi pembayaran idempoten, pelepasan reservasi saat pembayaran gagal, transisi tiket dapur, dan *snapshot* tutup shift.
+* `04-reports-and-excel.test.ts` — pengelompokan tanggal WIB termasuk batas tengah malam (`00:05 WIB`), pemisahan transfer vs pemakaian resep, dan verifikasi isi sel file `.xlsx` dengan `exceljs`.
+* `05-e2e-concurrency-and-restart.test.ts` — alur HTTP penuh, dua *checkout* paralel untuk porsi terakhir yang tersedia, dan persistensi data setelah server dimulai ulang.
 
 ---
 
-## 6. Naskah Presentasi 3 Menit (Demo Kelas)
+## Ruang Lingkup & Batasan
 
-1. **Pembukaan & Konteks (25 detik)** — Buka layar **Inventori**. Jelaskan label **Data simulasi** dan tunjukkan saldo awal **Biji Kopi House Blend**: **Gudang `2.000 g`**, **Operasional `0 g`**.
-2. **Transfer Gudang ke Barista (50 detik)** — Pada form Transfer di samping tabel stok:
-   * Pilih `Biji Kopi House Blend`, isi jumlah **`1`**, satuan **`kg`**, bagian penerima **`Barista`**, pencatat `Gudang - Dimas`, lalu klik **Catat Transfer**.
-   * Tunjukkan referensi tunggal (`TRF-...`), saldo langsung berubah menjadi **Gudang `1.000 g`** dan **Operasional `1.000 g`**, serta muncul dua baris mutasi berpasangan (`transfer_out -1.000 g` dan `transfer_in +1.000 g`) di Riwayat Mutasi.
-   * Coba kirim transfer **`1.001 g`** -> sistem menolak dengan pesan Bahasa Indonesia dan mempertahankan isian form serta saldo `1.000 g / 1.000 g`.
-3. **Shift, Kasir & Pembayaran Simulasi (55 detik)** — Buka tab **Shift** -> klik **Buka Shift Kasir**. Pindah ke **Kasir**, tambahkan **2× Americano Demo** (`Rp30.000`), klik **Checkout**.
-   * Jelaskan bahwa saat menunggu pembayaran, **`36 g`** direservasi sehingga tersedia **`964 g`**.
-   * Pilih **Tunai**, masukkan `Rp50.000` (kembalian `Rp20.000`), klik **Konfirmasi Pembayaran Lunas**.
-   * Tunjukkan nomor tiket dapur (`KTC-...`) dan saldo Operasional kini **`964 g`** (reservasi `0 g`, Gudang tetap **`1.000 g`**).
-4. **Antrean Kitchen (20 detik)** — Pindah ke tab **Kitchen**, majukan tiket `Menunggu → Diproses → Siap → Selesai` dengan alias `Barista - Raka`. Jelaskan waktu perpindahan tersimpan dan stok tetap **`964 g`**.
-5. **Laporan Owner WIB & Excel (30 detik)** — Pindah ke tab **Laporan**, tunjukkan tanggal WIB hari ini: **1 transaksi lunas**, **2 gelas**, **`Rp30.000` penjualan kotor**, dan **`36 g` pemakaian resep** — terpisah jelas dari **transfer gudang `1.000 g`**. Klik **Unduh Ringkasan Harian (.xlsx)** untuk menunjukkan angka Excel identik dengan layar.
-
----
-
-## 7. Kontribusi yang Dapat Saya Jelaskan
-
-> **Catatan Kepengarangan:** Bagian ini merangkum bukti implementasi kode dan pengujian yang dapat didemonstrasikan; nama dan pembagian kontributor silakan diisi dan dikonfirmasi langsung oleh anggota kelompok sebelum pengumpulan.
-> * Kontributor / NIM: *(isi oleh anggota kelompok)*
-
-Fokus utama yang mudah ditelusuri di GitHub adalah alur **penerimaan & transfer stok Gudang → Operasional beserta verifikasinya**:
-
-* **Antarmuka formulir & tampilan saldo berdampingan**: [`client/src/pages/InventoryPage.tsx`](client/src/pages/InventoryPage.tsx) — menampilkan saldo Gudang vs. Operasional tepat di sebelah input jumlah, memakai `requestId` untuk mencegah pengiriman ganda, menonaktifkan tombol saat menyimpan, dan mempertahankan nilai valid jika terjadi error.
-* **Konversi satuan tunggal & validasi ketat**: [`server/utils/units.ts`](server/utils/units.ts) — fungsi `convertToBaseUnit()` mengonversi `kg`/`L` satu kali ke satuan dasar integer (`g`/`ml`/`pcs`) serta menolak satuan tidak kompatibel maupun pecahan `pcs`.
-* **Transaksi atomik Gudang → Operasional**: [`server/services/inventoryService.ts`](server/services/inventoryService.ts) — fungsi `transferWarehouseToOperations()` menjalankan pengecekan idempotensi `request_id`, verifikasi kecukupan saldo gudang, pengurangan gudang, penambahan operasional, dan pencatatan dua baris mutasi (`transfer_out` & `transfer_in`) dengan satu `reference_code` di dalam satu transaksi `BEGIN IMMEDIATE`.
-* **Skema proteksi tingkat database**: [`server/db/migrations/001_initial_inventory_and_catalog.sql`](server/db/migrations/001_initial_inventory_and_catalog.sql) dan [`server/db/migrations/002_stock_movements.sql`](server/db/migrations/002_stock_movements.sql) — constraint `CHECK (quantity >= 0)`, `FOREIGN KEY`, dan `UNIQUE (request_id, movement_type)`.
-* **Verifikasi otomatis**: [`tests/02-inventory-transfer.test.ts`](tests/02-inventory-transfer.test.ts) dan [`tests/05-e2e-concurrency-and-restart.test.ts`](tests/05-e2e-concurrency-and-restart.test.ts) — memverifikasi transfer `1 kg`, retry idempoten, penolakan `1.001 g`, balapan checkout porsi terakhir, dan persistensi setelah restart server.
-
----
-
-## 8. Keterbatasan yang Diketahui
-
-* **Pembayaran bersifat simulasi**: Tidak terhubung ke payment gateway, QRIS asli, atau mesin EDC.
-* **Cakupan metrik laporan**: Laporan hanya menghitung penjualan kotor (omzet) dan pemakaian bahan berbasis resep — tidak menghitung HPP, harga beli bahan, biaya sewa, gaji, atau laba bersih.
-* **Autentikasi sederhana**: Aplikasi memakai alias demo staf untuk jejak audit kelas, belum dilengkapi login kata sandi atau kontrol akses berbasis peran (RBAC).
-* **Skala penerapan**: Dirancang untuk demo kelas di `localhost` dengan satu proses backend dan satu file SQLite lokal.
+* **Pembayaran simulasi**: Tidak terhubung ke *payment gateway*, QRIS resmi, atau perangkat EDC.
+* **Metrik laporan**: Menampilkan penjualan kotor (omzet) dan pemakaian bahan berdasarkan resep; belum menghitung HPP, harga beli bahan, biaya operasional, pajak, atau laba bersih.
+* **Identitas petugas**: Menggunakan alias staf simulasi untuk jejak pencatatan, belum mencakup sistem autentikasi akun dan kontrol akses berbasis peran (RBAC).
+* **Lingkungan jalan**: Dioptimalkan untuk pemakaian lokal (`localhost`) dengan satu proses server dan satu file SQLite.
