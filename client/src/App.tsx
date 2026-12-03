@@ -1,5 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { api, type HealthResponse, type ShiftItem } from './api/client';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  api,
+  ApiClientError,
+  type AuthUser,
+  type HealthResponse,
+  type ShiftItem,
+  type UserRole,
+} from './api/client';
 import {
   IconBrandMark,
   IconCashier,
@@ -10,6 +17,7 @@ import {
   IconShift,
 } from './components/Icons';
 import { Modal } from './components/Modal';
+import { LoginPage } from './pages/LoginPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { CashierPage } from './pages/CashierPage';
 import { KitchenPage } from './pages/KitchenPage';
@@ -18,24 +26,53 @@ import { ReportPage } from './pages/ReportPage';
 
 type TabId = 'kasir' | 'kitchen' | 'inventori' | 'shift' | 'laporan';
 
-const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
-  { id: 'kasir', label: 'Kasir', icon: <IconCashier size={18} /> },
-  { id: 'kitchen', label: 'Kitchen', icon: <IconKitchen size={18} /> },
-  { id: 'inventori', label: 'Inventori', icon: <IconInventory size={18} /> },
-  { id: 'shift', label: 'Shift', icon: <IconShift size={18} /> },
-  { id: 'laporan', label: 'Laporan', icon: <IconReport size={18} /> },
+const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode; roles: UserRole[] }> = [
+  { id: 'kasir', label: 'Kasir', icon: <IconCashier size={18} />, roles: ['owner', 'cashier'] },
+  {
+    id: 'kitchen',
+    label: 'Kitchen',
+    icon: <IconKitchen size={18} />,
+    roles: ['owner', 'cashier', 'kitchen'],
+  },
+  {
+    id: 'inventori',
+    label: 'Inventori',
+    icon: <IconInventory size={18} />,
+    roles: ['owner', 'cashier', 'kitchen'],
+  },
+  { id: 'shift', label: 'Shift', icon: <IconShift size={18} />, roles: ['owner', 'cashier'] },
+  { id: 'laporan', label: 'Laporan', icon: <IconReport size={18} />, roles: ['owner'] },
 ];
 
-function getInitialTab(): TabId {
-  const hash = window.location.hash.replace('#', '').toLowerCase();
-  if (NAV_ITEMS.some((item) => item.id === hash)) {
-    return hash as TabId;
-  }
+const ROLE_LABELS: Record<UserRole, string> = {
+  owner: 'Owner',
+  cashier: 'Kasir',
+  kitchen: 'Kitchen / Barista',
+};
+
+function getDefaultTabForRole(role: UserRole): TabId {
+  if (role === 'kitchen') return 'kitchen';
+  if (role === 'cashier') return 'kasir';
   return 'inventori';
 }
 
+function getAllowedTabs(role: UserRole): TabId[] {
+  return NAV_ITEMS.filter((item) => item.roles.includes(role)).map((item) => item.id);
+}
+
+function getInitialTab(role: UserRole): TabId {
+  const hash = window.location.hash.replace('#', '').toLowerCase() as TabId;
+  const allowed = getAllowedTabs(role);
+  if (allowed.includes(hash)) {
+    return hash;
+  }
+  return getDefaultTabForRole(role);
+}
+
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>(getInitialTab);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [activeTab, setActiveTab] = useState<TabId>('inventori');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [activeShift, setActiveShift] = useState<ShiftItem | null>(null);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
@@ -46,44 +83,102 @@ export function App() {
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
 
-  const navigate = useCallback((tab: TabId) => {
-    setActiveTab(tab);
-    window.location.hash = tab;
+  const visibleNavItems = useMemo(
+    () => (currentUser ? NAV_ITEMS.filter((item) => item.roles.includes(currentUser.role)) : []),
+    [currentUser],
+  );
+
+  const navigate = useCallback(
+    (tab: TabId) => {
+      if (currentUser && !getAllowedTabs(currentUser.role).includes(tab)) {
+        return;
+      }
+      setActiveTab(tab);
+      window.location.hash = tab;
+    },
+    [currentUser],
+  );
+
+  useEffect(() => {
+    let active = true;
+    async function checkSession() {
+      try {
+        const res = await api.getMe();
+        if (!active) return;
+        setCurrentUser(res.user);
+        setActiveTab(getInitialTab(res.user.role));
+      } catch {
+        if (!active) return;
+        setCurrentUser(null);
+      } finally {
+        if (active) setAuthChecking(false);
+      }
+    }
+    void checkSession();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
+    if (!currentUser) return;
+    const allowed = getAllowedTabs(currentUser.role);
     const onHashChange = () => {
-      const hash = window.location.hash.replace('#', '').toLowerCase();
-      if (NAV_ITEMS.some((item) => item.id === hash)) {
-        setActiveTab(hash as TabId);
+      const hash = window.location.hash.replace('#', '').toLowerCase() as TabId;
+      if (allowed.includes(hash)) {
+        setActiveTab(hash);
       }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [currentUser]);
 
   const refreshShellContext = useCallback(async () => {
+    if (!currentUser) return;
     try {
-      const [healthRes, shiftRes, pendingRes, kitchenRes, invRes] = await Promise.all([
+      const canAccessShifts = currentUser.role === 'owner' || currentUser.role === 'cashier';
+      const [healthRes, invRes, kitchenRes, shiftRes, pendingRes] = await Promise.all([
         api.getHealth(),
-        api.getShifts(),
-        api.getPendingOrders(),
-        api.getKitchenTickets(false),
         api.getInventory(),
+        api.getKitchenTickets(false),
+        canAccessShifts ? api.getShifts() : Promise.resolve(null),
+        canAccessShifts ? api.getPendingOrders() : Promise.resolve(null),
       ]);
       setHealth(healthRes);
-      setActiveShift(shiftRes.activeShift);
-      setPendingOrdersCount(pendingRes.orders.length);
-      setActiveKitchenCount(kitchenRes.tickets.length);
       setLowStockCount(invRes.items.filter((i) => i.status !== 'ok').length);
-    } catch {
-      // Individual pages show detailed retry UI when offline.
+      setActiveKitchenCount(kitchenRes.tickets.length);
+      setActiveShift(shiftRes ? shiftRes.activeShift : null);
+      setPendingOrdersCount(pendingRes ? pendingRes.orders.length : 0);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401) {
+        setCurrentUser(null);
+      }
     }
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     void refreshShellContext();
   }, [refreshShellContext]);
+
+  function handleLoginSuccess(user: AuthUser) {
+    setCurrentUser(user);
+    const initial = getInitialTab(user.role);
+    setActiveTab(initial);
+    window.location.hash = initial;
+  }
+
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } catch {
+      // Clear local state even if network fails
+    }
+    setCurrentUser(null);
+    setActiveShift(null);
+    setPendingOrdersCount(0);
+    setActiveKitchenCount(0);
+    setLowStockCount(0);
+  }
 
   async function handleConfirmResetDemo() {
     setResetting(true);
@@ -93,12 +188,32 @@ export function App() {
       setResetModalOpen(false);
       setResetEpoch((n) => n + 1);
       await refreshShellContext();
-    } catch {
-      setResetError('Gagal mereset data simulasi. Pastikan server lokal sedang berjalan.');
+    } catch (err) {
+      setResetError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal mereset data simulasi. Pastikan server lokal sedang berjalan.',
+      );
     } finally {
       setResetting(false);
     }
   }
+
+  if (authChecking) {
+    return (
+      <div className="login-page">
+        <div className="card" style={{ padding: '1.5rem 2rem', textAlign: 'center' }}>
+          Memeriksa sesi login Caflow...
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <LoginPage onLoginSuccess={handleLoginSuccess} />;
+  }
+
+  const canAccessShifts = currentUser.role === 'owner' || currentUser.role === 'cashier';
 
   return (
     <div className="app-shell">
@@ -119,7 +234,7 @@ export function App() {
         </div>
 
         <nav className="rail-nav" aria-label="Navigasi utama Caflow">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const badgeCount =
               item.id === 'kasir'
                 ? pendingOrdersCount
@@ -148,32 +263,45 @@ export function App() {
         </nav>
 
         <div className="rail-context">
-          {activeShift ? (
-            <button
-              type="button"
-              className="shift-pill shift-pill-open"
-              onClick={() => navigate('shift')}
-            >
-              <span className="status-dot dot-ok" aria-hidden="true" />
-              <span className="shift-pill-text">
-                <strong>Shift Aktif</strong>
-                <span className="mono">{activeShift.shiftCode}</span>
-                <span>{activeShift.openedBy}</span>
+          <div className="rail-user-card">
+            <div className="rail-user-info">
+              <strong>{currentUser.displayName}</strong>
+              <span className="rail-user-role">
+                {ROLE_LABELS[currentUser.role]} · @{currentUser.username}
               </span>
+            </div>
+            <button type="button" className="rail-logout-btn" onClick={() => void handleLogout()}>
+              Keluar
             </button>
-          ) : (
-            <button
-              type="button"
-              className="shift-pill shift-pill-closed"
-              onClick={() => navigate('shift')}
-            >
-              <span className="status-dot dot-low" aria-hidden="true" />
-              <span className="shift-pill-text">
-                <strong>Shift Belum Dibuka</strong>
-                <span>Klik untuk mulai shift kasir</span>
-              </span>
-            </button>
-          )}
+          </div>
+
+          {canAccessShifts &&
+            (activeShift ? (
+              <button
+                type="button"
+                className="shift-pill shift-pill-open"
+                onClick={() => navigate('shift')}
+              >
+                <span className="status-dot dot-ok" aria-hidden="true" />
+                <span className="shift-pill-text">
+                  <strong>Shift Aktif</strong>
+                  <span className="mono">{activeShift.shiftCode}</span>
+                  <span>{activeShift.openedBy}</span>
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="shift-pill shift-pill-closed"
+                onClick={() => navigate('shift')}
+              >
+                <span className="status-dot dot-low" aria-hidden="true" />
+                <span className="shift-pill-text">
+                  <strong>Shift Belum Dibuka</strong>
+                  <span>Klik untuk mulai shift kasir</span>
+                </span>
+              </button>
+            ))}
 
           {health && (
             <div className="rail-meta">
@@ -182,27 +310,33 @@ export function App() {
             </div>
           )}
 
-          <button
-            type="button"
-            className="rail-reset-btn"
-            onClick={() => {
-              setResetError(null);
-              setResetModalOpen(true);
-            }}
-          >
-            <IconRefresh size={13} />
-            <span>Reset Data Simulasi</span>
-          </button>
+          {currentUser.role === 'owner' && (
+            <button
+              type="button"
+              className="rail-reset-btn"
+              onClick={() => {
+                setResetError(null);
+                setResetModalOpen(true);
+              }}
+            >
+              <IconRefresh size={13} />
+              <span>Reset Data Simulasi</span>
+            </button>
+          )}
         </div>
       </aside>
 
       <div className="app-body">
-        <main className="main-content" key={resetEpoch}>
+        <main className="main-content" key={`${currentUser.id}-${resetEpoch}`}>
           {activeTab === 'inventori' && (
-            <InventoryPage onInventoryChanged={() => void refreshShellContext()} />
+            <InventoryPage
+              currentUser={currentUser}
+              onInventoryChanged={() => void refreshShellContext()}
+            />
           )}
-          {activeTab === 'kasir' && (
+          {activeTab === 'kasir' && canAccessShifts && (
             <CashierPage
+              currentUser={currentUser}
               activeShift={activeShift}
               onNavigate={(tab) => navigate(tab)}
               onDataChanged={() => void refreshShellContext()}
@@ -210,17 +344,19 @@ export function App() {
           )}
           {activeTab === 'kitchen' && (
             <KitchenPage
+              currentUser={currentUser}
               onNavigate={(tab) => navigate(tab)}
               onTicketsChanged={() => void refreshShellContext()}
             />
           )}
-          {activeTab === 'shift' && (
+          {activeTab === 'shift' && canAccessShifts && (
             <ShiftPage
+              currentUser={currentUser}
               onShiftChanged={() => void refreshShellContext()}
               onNavigate={(tab) => navigate(tab)}
             />
           )}
-          {activeTab === 'laporan' && <ReportPage />}
+          {activeTab === 'laporan' && currentUser.role === 'owner' && <ReportPage />}
         </main>
 
         <footer className="app-footer">

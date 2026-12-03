@@ -21,6 +21,14 @@ export class ApiClientError extends Error {
 export type BaseUnit = 'g' | 'ml' | 'pcs';
 export type ReceivingSection = 'Barista' | 'Kitchen';
 export type PaymentMethod = 'cash' | 'transfer' | 'qris';
+export type UserRole = 'owner' | 'cashier' | 'kitchen';
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+}
 
 export interface HealthResponse {
   status: string;
@@ -87,10 +95,12 @@ export interface ShiftItem {
   shiftCode: string;
   status: 'open' | 'closed';
   openedBy: string;
+  openedByUserId: number | null;
   openedAtUtc: string;
   openedAtWib: string;
   openingCashIdr: number;
   closedBy: string | null;
+  closedByUserId: number | null;
   closedAtUtc: string | null;
   closedAtWib: string | null;
   actualCashIdr: number | null;
@@ -266,6 +276,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(url, {
       ...init,
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
         ...(init?.headers ?? {}),
@@ -301,6 +312,16 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getHealth: () => requestJson<HealthResponse>('/api/health'),
+  getMe: () => requestJson<{ user: AuthUser }>('/api/auth/me'),
+  login: (body: { username: string; password: string }) =>
+    requestJson<{ user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  logout: () =>
+    requestJson<{ status: string }>('/api/auth/logout', {
+      method: 'POST',
+    }),
   resetDemoData: () =>
     requestJson<{ status: string; message: string; ingredientsSeeded: number; menusSeeded: number }>(
       '/api/demo/reset',

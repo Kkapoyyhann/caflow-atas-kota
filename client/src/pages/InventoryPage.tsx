@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   api,
   ApiClientError,
+  type AuthUser,
   type BaseUnit,
   type InventoryItem,
   type ReceivingSection,
@@ -13,6 +14,7 @@ import { formatQuantity, formatSignedQuantity } from '../utils/format';
 type FormMode = 'transfer' | 'receipt';
 
 interface InventoryPageProps {
+  currentUser: AuthUser;
   onInventoryChanged?: () => void;
 }
 
@@ -77,7 +79,9 @@ function generateRequestId(): string {
   return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export function InventoryPage({ onInventoryChanged }: InventoryPageProps) {
+export function InventoryPage({ currentUser, onInventoryChanged }: InventoryPageProps) {
+  const canReceiveWarehouse = currentUser.role === 'owner';
+  const canTransferStock = currentUser.role === 'owner' || currentUser.role === 'kitchen';
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,7 +93,7 @@ export function InventoryPage({ onInventoryChanged }: InventoryPageProps) {
   const [ingredientId, setIngredientId] = useState<string>('');
   const [quantity, setQuantity] = useState<string>('');
   const [unit, setUnit] = useState<string>('g');
-  const [recordedBy, setRecordedBy] = useState<string>('Gudang - Dimas');
+  const recordedBy = currentUser.displayName;
   const [receivingSection, setReceivingSection] = useState<ReceivingSection>('Barista');
   const [notes, setNotes] = useState<string>('');
   const [requestId, setRequestId] = useState<string>(() => generateRequestId());
@@ -458,31 +462,51 @@ export function InventoryPage({ onInventoryChanged }: InventoryPageProps) {
             <section className="card" aria-labelledby="inventory-action-heading">
               <div className="card-header">
                 <h2 id="inventory-action-heading">
-                  {mode === 'transfer' ? 'Transfer Gudang ke Operasional' : 'Terima Stok ke Gudang'}
+                  {!canTransferStock
+                    ? 'Akses Inventori (Baca Saja)'
+                    : mode === 'transfer'
+                      ? 'Transfer Gudang ke Operasional'
+                      : 'Terima Stok ke Gudang'}
                 </h2>
-                <div className="segmented" role="tablist" aria-label="Pilih jenis transaksi stok">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'transfer'}
-                    className={mode === 'transfer' ? 'active' : ''}
-                    onClick={() => handleModeChange('transfer')}
-                  >
-                    <IconTransfer size={14} />
-                    <span>Transfer</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'receipt'}
-                    className={mode === 'receipt' ? 'active' : ''}
-                    onClick={() => handleModeChange('receipt')}
-                  >
-                    <IconInbox size={14} />
-                    <span>Terima Gudang</span>
-                  </button>
-                </div>
+                {canTransferStock && (
+                  <div className="segmented" role="tablist" aria-label="Pilih jenis transaksi stok">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === 'transfer'}
+                      className={mode === 'transfer' ? 'active' : ''}
+                      onClick={() => handleModeChange('transfer')}
+                    >
+                      <IconTransfer size={14} />
+                      <span>Transfer</span>
+                    </button>
+                    {canReceiveWarehouse && (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === 'receipt'}
+                        className={mode === 'receipt' ? 'active' : ''}
+                        onClick={() => handleModeChange('receipt')}
+                      >
+                        <IconInbox size={14} />
+                        <span>Terima Gudang</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {!canTransferStock ? (
+                <div className="state-box">
+                  <h3>Mode Baca Saja untuk Peran Kasir</h3>
+                  <p>
+                    Kasir dapat memantau saldo stok operasional di sebelah kiri. Transfer stok ke
+                    bar/dapur dilakukan oleh staf <strong>Kitchen/Barista</strong> atau{' '}
+                    <strong>Owner</strong>.
+                  </p>
+                </div>
+              ) : (
+                <>
 
               {successBanner && (
                 <div className="alert alert-success" role="status" aria-live="polite">
@@ -645,21 +669,8 @@ export function InventoryPage({ onInventoryChanged }: InventoryPageProps) {
                 )}
 
                 <div className="form-field">
-                  <label htmlFor="inv-recorded-by">Dicatat Oleh (Alias Demo)</label>
-                  <input
-                    id="inv-recorded-by"
-                    type="text"
-                    value={recordedBy}
-                    onChange={(e) => {
-                      setRecordedBy(e.target.value);
-                      setRequestId(generateRequestId());
-                    }}
-                    placeholder="Contoh: Gudang - Dimas"
-                    aria-invalid={Boolean(fieldErrors.recordedBy)}
-                  />
-                  {fieldErrors.recordedBy && (
-                    <span className="field-error">{fieldErrors.recordedBy}</span>
-                  )}
+                  <label>Dicatat Oleh (Dari Sesi Login)</label>
+                  <div className="actor-readonly-box">{recordedBy}</div>
                 </div>
 
                 <div className="form-field">
@@ -685,6 +696,8 @@ export function InventoryPage({ onInventoryChanged }: InventoryPageProps) {
                       : 'Catat Penerimaan Stok Gudang'}
                 </button>
               </form>
+                </>
+              )}
             </section>
           </div>
 
