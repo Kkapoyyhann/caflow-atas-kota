@@ -1,10 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { runImmediateTransaction } from '../db/connection.js';
+import type { UserRole } from './authService.js';
 import { AppError } from '../utils/errors.js';
 import { generateReferenceCode } from '../utils/references.js';
 import { formatUtcToWibDateTime, getNowUtcIso } from '../utils/time.js';
 import type { BaseUnit } from '../utils/units.js';
 import { getKitchenTicketByOrderId, type KitchenTicketView } from './kitchenService.js';
+
+export interface OrderActor {
+  userId: number;
+  role: UserRole;
+}
 
 export type PaymentMethod = 'cash' | 'transfer' | 'qris';
 export type PaymentFailReason = 'failed' | 'expired' | 'cancelled';
@@ -51,6 +57,7 @@ export interface OrderDetailView {
   receiptNumber: string;
   shiftId: number;
   cashierAlias: string;
+  createdByUserId: number | null;
   status: 'pending_payment' | 'paid' | 'failed' | 'expired' | 'cancelled';
   totalIdr: number;
   createdAtUtc: string;
@@ -151,7 +158,11 @@ export function listMenuCatalog(db: DatabaseSync): MenuCatalogItemView[] {
   });
 }
 
-export function getOrderDetail(db: DatabaseSync, orderId: number): OrderDetailView | null {
+export function getOrderDetail(
+  db: DatabaseSync,
+  orderId: number,
+  actor?: OrderActor,
+): OrderDetailView | null {
   const orderRow = db
     .prepare(
       `
@@ -160,6 +171,7 @@ export function getOrderDetail(db: DatabaseSync, orderId: number): OrderDetailVi
         o.receipt_number AS receiptNumber,
         o.shift_id AS shiftId,
         o.cashier_alias AS cashierAlias,
+        o.created_by_user_id AS createdByUserId,
         o.status,
         o.total_idr AS totalIdr,
         o.created_at AS createdAtUtc,
@@ -182,6 +194,7 @@ export function getOrderDetail(db: DatabaseSync, orderId: number): OrderDetailVi
         receiptNumber: string;
         shiftId: number;
         cashierAlias: string;
+        createdByUserId: number | null;
         status: OrderDetailView['status'];
         totalIdr: number;
         createdAtUtc: string;
@@ -197,6 +210,11 @@ export function getOrderDetail(db: DatabaseSync, orderId: number): OrderDetailVi
     | undefined;
 
   if (!orderRow) {
+    return null;
+  }
+
+  // Anti-IDOR + Anti-Enumeration: hide orders belonging to another cashier.
+  if (actor?.role === 'cashier' && orderRow.createdByUserId !== actor.userId) {
     return null;
   }
 
@@ -244,6 +262,7 @@ export function getOrderDetail(db: DatabaseSync, orderId: number): OrderDetailVi
     receiptNumber: orderRow.receiptNumber,
     shiftId: orderRow.shiftId,
     cashierAlias: orderRow.cashierAlias,
+    createdByUserId: orderRow.createdByUserId ?? null,
     status: orderRow.status,
     totalIdr: orderRow.totalIdr,
     createdAtUtc: orderRow.createdAtUtc,
@@ -267,19 +286,29 @@ export function getOrderDetail(db: DatabaseSync, orderId: number): OrderDetailVi
   };
 }
 
-export function listPendingOrders(db: DatabaseSync, shiftId?: number): OrderDetailView[] {
-  const rows = shiftId
-    ? (db
-        .prepare(
-          "SELECT id FROM orders WHERE status = 'pending_payment' AND shift_id = ? ORDER BY created_at DESC, id DESC",
-        )
-        .all(shiftId) as Array<{ id: number }>)
-    : (db
-        .prepare("SELECT id FROM orders WHERE status = 'pending_payment' ORDER BY created_at DESC, id DESC")
-        .all() as Array<{ id: number }>);
+export function listPendingOrders(
+  db: DatabaseSync,
+  shiftId?: number,
+  actor?: OrderActor,
+): OrderDetailView[] {
+  const conditions = ["status = 'pending_payment'"];
+  const params: Array<number> = [];
+
+  if (shiftId !== undefined) {
+    conditions.push('shift_id = ?');
+    params.push(shiftId);
+  }
+  if (actor?.role === 'cashier') {
+    conditions.push('created_by_user_id = ?');
+    params.push(actor.userId);
+  }
+
+  const rows = db
+    .prepare(`SELECT id FROM orders WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC, id DESC`)
+    .all(...params) as Array<{ id: number }>;
 
   return rows
-    .map((row) => getOrderDetail(db, row.id))
+    .map((row) => getOrderDetail(db, row.id, actor))
     .filter((order): order is OrderDetailView => order !== null);
 }
 
@@ -289,6 +318,8 @@ export function checkoutOrder(
     shiftId?: number;
     cashierAlias: unknown;
     items: Array<{ menuItemId: unknown; quantity: unknown; notes?: unknown }>;
+    createdByUserId?: number;
+    actorRole?: UserRole;
   },
   nowUtc = getNowUtcIso(),
 ): OrderDetailView {
@@ -319,11 +350,13 @@ export function checkoutOrder(
 
   return runImmediateTransaction(db, () => {
     const shift = input.shiftId
-      ? (db.prepare('SELECT id, status FROM shifts WHERE id = ?').get(input.shiftId) as
-          | { id: number; status: string }
+      ? (db.prepare('SELECT id, status, opened_by_user_id FROM shifts WHERE id = ?').get(input.shiftId) as
+          | { id: number; status: string; opened_by_user_id: number | null }
           | undefined)
-      : (db.prepare("SELECT id, status FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1").get() as
-          | { id: number; status: string }
+      : (db
+          .prepare("SELECT id, status, opened_by_user_id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1")
+          .get() as
+          | { id: number; status: string; opened_by_user_id: number | null }
           | undefined);
 
     if (!shift || shift.status !== 'open') {
@@ -331,6 +364,19 @@ export function checkoutOrder(
         409,
         'Belum ada shift aktif. Buka shift kasir terlebih dahulu sebelum memproses transaksi.',
         'NO_OPEN_SHIFT',
+      );
+    }
+
+    // Anti-IDOR: a cashier can only create orders under their own active shift.
+    if (
+      input.actorRole === 'cashier' &&
+      input.createdByUserId !== undefined &&
+      shift.opened_by_user_id !== input.createdByUserId
+    ) {
+      throw new AppError(
+        403,
+        'Shift aktif saat ini dibuka oleh staf lain. Anda tidak dapat membuat pesanan di shift milik kasir lain.',
+        'SHIFT_OWNERSHIP_DENIED',
       );
     }
 
@@ -458,11 +504,11 @@ export function checkoutOrder(
     const orderRes = db
       .prepare(
         `
-        INSERT INTO orders (receipt_number, shift_id, cashier_alias, status, total_idr, created_at)
-        VALUES (?, ?, ?, 'pending_payment', ?, ?)
+        INSERT INTO orders (receipt_number, shift_id, cashier_alias, created_by_user_id, status, total_idr, created_at)
+        VALUES (?, ?, ?, ?, 'pending_payment', ?, ?)
         `,
       )
-      .run(receiptNumber, shift.id, cashierAlias, totalIdr, nowUtc);
+      .run(receiptNumber, shift.id, cashierAlias, input.createdByUserId ?? null, totalIdr, nowUtc);
     const orderId = Number(orderRes.lastInsertRowid);
 
     const insertOrderItem = db.prepare(
@@ -532,6 +578,7 @@ export function confirmSimulatedPayment(
   orderId: number,
   input: { method: unknown; cashReceivedIdr?: unknown },
   nowUtc = getNowUtcIso(),
+  actor?: OrderActor,
 ): { order: OrderDetailView; idempotentReplay: boolean } {
   const method = input.method;
   if (method !== 'cash' && method !== 'transfer' && method !== 'qris') {
@@ -545,18 +592,21 @@ export function confirmSimulatedPayment(
 
   return runImmediateTransaction(db, () => {
     const orderRow = db
-      .prepare('SELECT id, receipt_number, cashier_alias, status, total_idr FROM orders WHERE id = ?')
+      .prepare(
+        'SELECT id, receipt_number, cashier_alias, created_by_user_id, status, total_idr FROM orders WHERE id = ?',
+      )
       .get(orderId) as
       | {
           id: number;
           receipt_number: string;
           cashier_alias: string;
+          created_by_user_id: number | null;
           status: string;
           total_idr: number;
         }
       | undefined;
 
-    if (!orderRow) {
+    if (!orderRow || (actor?.role === 'cashier' && orderRow.created_by_user_id !== actor.userId)) {
       throw new AppError(404, 'Pesanan tidak ditemukan.', 'ORDER_NOT_FOUND');
     }
 
@@ -694,6 +744,7 @@ export function cancelOrFailPayment(
   orderId: number,
   input: { reason: unknown },
   nowUtc = getNowUtcIso(),
+  actor?: OrderActor,
 ): { order: OrderDetailView; idempotentReplay: boolean } {
   const reason = input.reason;
   if (reason !== 'failed' && reason !== 'expired' && reason !== 'cancelled') {
@@ -706,10 +757,12 @@ export function cancelOrFailPayment(
 
   return runImmediateTransaction(db, () => {
     const orderRow = db
-      .prepare('SELECT id, receipt_number, status FROM orders WHERE id = ?')
-      .get(orderId) as { id: number; receipt_number: string; status: string } | undefined;
+      .prepare('SELECT id, receipt_number, created_by_user_id, status FROM orders WHERE id = ?')
+      .get(orderId) as
+      | { id: number; receipt_number: string; created_by_user_id: number | null; status: string }
+      | undefined;
 
-    if (!orderRow) {
+    if (!orderRow || (actor?.role === 'cashier' && orderRow.created_by_user_id !== actor.userId)) {
       throw new AppError(404, 'Pesanan tidak ditemukan.', 'ORDER_NOT_FOUND');
     }
 

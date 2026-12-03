@@ -64,18 +64,9 @@ interface RawTicketRow {
   completedBy: string | null;
 }
 
-function hydrateTicket(db: DatabaseSync, row: RawTicketRow): KitchenTicketView {
-  const items = db
-    .prepare(
-      `
-      SELECT menu_name AS menuName, quantity, notes
-      FROM order_items
-      WHERE order_id = ?
-      ORDER BY id ASC
-      `,
-    )
-    .all(row.orderId) as Array<{ menuName: string; quantity: number; notes: string | null }>;
+type TicketItemRow = { menuName: string; quantity: number; notes: string | null };
 
+function buildTicketView(row: RawTicketRow, items: TicketItemRow[]): KitchenTicketView {
   const nextStatus = NEXT_STATUS[row.status];
 
   return {
@@ -101,6 +92,21 @@ function hydrateTicket(db: DatabaseSync, row: RawTicketRow): KitchenTicketView {
     },
     items,
   };
+}
+
+function hydrateTicket(db: DatabaseSync, row: RawTicketRow): KitchenTicketView {
+  const items = db
+    .prepare(
+      `
+      SELECT menu_name AS menuName, quantity, notes
+      FROM order_items
+      WHERE order_id = ?
+      ORDER BY id ASC
+      `,
+    )
+    .all(row.orderId) as TicketItemRow[];
+
+  return buildTicketView(row, items);
 }
 
 const TICKET_SELECT_SQL = `
@@ -163,7 +169,32 @@ export function listKitchenTickets(
     )
     .all() as unknown as RawTicketRow[];
 
-  return rows.map((row) => hydrateTicket(db, row));
+  if (rows.length === 0) {
+    return [];
+  }
+
+  // Batch-load all order_items in a single query to avoid N+1 per ticket.
+  const orderIds = rows.map((row) => row.orderId);
+  const placeholders = orderIds.map(() => '?').join(', ');
+  const itemRows = db
+    .prepare(
+      `
+      SELECT order_id AS orderId, menu_name AS menuName, quantity, notes
+      FROM order_items
+      WHERE order_id IN (${placeholders})
+      ORDER BY id ASC
+      `,
+    )
+    .all(...orderIds) as Array<{ orderId: number; menuName: string; quantity: number; notes: string | null }>;
+
+  const itemsByOrder = new Map<number, TicketItemRow[]>();
+  for (const item of itemRows) {
+    const list = itemsByOrder.get(item.orderId) ?? [];
+    list.push({ menuName: item.menuName, quantity: item.quantity, notes: item.notes });
+    itemsByOrder.set(item.orderId, list);
+  }
+
+  return rows.map((row) => buildTicketView(row, itemsByOrder.get(row.orderId) ?? []));
 }
 
 /**
