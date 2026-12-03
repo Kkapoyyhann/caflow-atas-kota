@@ -2,7 +2,7 @@
   "name": "caflow",
   "version": "0.1.0",
   "private": true,
-  "description": "Prototipe kelas Caflow untuk Atas Kota Coffee & Space — inventori, kasir, dapur, shift, dan laporan harian WIB.",
+  "description": "Fullstack TypeScript cafe operations, atomic inventory tracking, POS, RBAC/anti-IDOR security, and WIB reporting platform for Atas Kota Coffee & Space.",
   "type": "module",
   "engines": {
     "node": ">=24.0.0"

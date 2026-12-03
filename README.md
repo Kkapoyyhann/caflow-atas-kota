@@ -1,142 +1,186 @@
-# Caflow — Sistem Operasional & Penelusuran Stok Kafe
+# Caflow — Cafe Operations, Atomic Inventory & POS Platform
 
-**Caflow** adalah prototipe aplikasi web operasional untuk **Atas Kota Coffee & Space** yang menghubungkan pencatatan stok gudang, stok operasional bar/dapur, kasir, antrean dapur (*kitchen*), shift, hingga laporan harian berbasis zona waktu **WIB (`Asia/Jakarta`)**.
+[![Caflow CI](https://github.com/Kkapoyyhann/caflow-atas-kota/actions/workflows/ci.yml/badge.svg)](https://github.com/Kkapoyyhann/caflow-atas-kota/actions/workflows/ci.yml)
+![Node.js 24](https://img.shields.io/badge/Node.js-%3E%3D24.0.0-339933?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-7A1C2D.svg)
 
-Proyek ini berangkat dari kebutuhan nyata di lapangan: bahan baku yang berpindah dari gudang ke area bar atau dapur sering kali sulit ditelusuri kembali saat mencocokkan stok harian dengan angka penjualan. Caflow menyatukan pencatatan perpindahan bahan dan pemakaian resep penjualan dalam satu alur data yang konsisten.
+**Caflow** is a fullstack TypeScript web application built for **Atas Kota Coffee & Space** (Patemon, Gunungpati, Semarang) as a university software engineering portfolio project. It unifies **warehouse stock receiving**, **bar/kitchen operational inventory**, **POS checkout & simulated payments**, **kitchen ticket queues**, **cashier shift reconciliation**, and **WIB (`Asia/Jakarta`) daily/monthly Excel reporting** into a single auditable transactional flow.
 
-> **Catatan Data:** Proyek ini merupakan prototipe akademik. Seluruh daftar menu, harga, takaran resep, saldo stok, alias staf, dan transaksi pembayaran menggunakan **Data simulasi** — tidak ada catatan operasional rahasia kafe yang disimpan di repositori ini.
-
----
-
-## Fitur Utama
-
-* **Inventori Gudang & Operasional**
-  * Memisahkan saldo **Gudang** dan **Stok Operasional** secara berdampingan, lengkap dengan tampilan stok tereservasi dan stok siap jual (*tersedia*).
-  * Pencatatan **Penerimaan Gudang** dan **Transfer Gudang → Operasional** dengan atribusi bagian penerima (**Barista** atau **Kitchen**) serta satu kode referensi audit (`TRF-...` / `RCV-...`).
-  * Konversi satuan otomatis (`kg → g`, `L → ml`) dengan validasi satuan dan penolakan angka pecahan untuk satuan `pcs`.
-  * Transaksi atomik (`BEGIN IMMEDIATE`) dan proteksi idempotensi (`requestId`) untuk mencegah pemotongan ganda atau saldo negatif.
-* **Shift & Kasir (POS Simulasi)**
-  * Pembukaan dan penutupan shift kasir; shift tidak dapat ditutup selama masih ada pembayaran tertunda, dan ringkasan angka saat penutupan disimpan sebagai *snapshot* permanen.
-  * Katalog harga dan resep dikelola dari server. Saat *checkout*, sistem membekukan harga/resep dan mereservasi stok operasional secara atomik agar dua pesanan bersamaan tidak dapat mengambil porsi terakhir yang sama.
-  * Mendukung pembayaran simulasi **Tunai** (dengan hitung kembalian otomatis), **Transfer**, dan **QRIS**. Pembayaran gagal/batal melepaskan reservasi stok tanpa mencatat omzet maupun tiket dapur.
-* **Antrean Kitchen & Bar**
-  * Tiket dapur (`KTC-...`) dibuat otomatis untuk pesanan lunas dan bergerak berurutan: `Menunggu → Diproses → Siap → Selesai`, lengkap dengan waktu perpindahan (WIB) dan alias petugas, tanpa pernah memotong stok ulang.
-* **Laporan Harian WIB & Ekspor Excel**
-  * Ringkasan transaksi lunas, total item terjual, penjualan kotor, penjualan per menu, serta pemakaian bahan dari resep — dipisahkan secara tegas dari mutasi transfer gudang.
-  * Unduhan **Excel (`.xlsx`)** untuk *Detail Penjualan Harian*, *Ringkasan Harian*, dan *Rekap Bulanan* yang bersumber dari fungsi perhitungan yang sama dengan tampilan layar.
+> **Simulated Dataset Notice:** All menu catalogs (**65 menu items**), ingredient definitions (**27 ingredients**), recipes, stock balances, staff demo accounts, and simulated payment transactions are synthetic demonstration data — no real confidential business records are stored in this repository.
 
 ---
 
-## Teknologi yang Digunakan
+## Interface Preview
 
-| Lapisan | Teknologi |
+| Role-Based Login (`HttpOnly` Session Auth) | Cashier POS (Role-Filtered & Session-Backed Identity) |
+| :---: | :---: |
+| ![Caflow Login Page](docs/screenshots/login.png) | ![Caflow Cashier View](docs/screenshots/cashier.png) |
+
+---
+
+## Engineering & Security Highlights
+
+Caflow was designed and hardened around real-world backend and fullstack engineering challenges:
+
+- **Stateful `HttpOnly` Session Authentication + `scrypt` Hashing (Zero Extra Auth Dependencies):**
+  - Passwords are salted and hashed with Node 24's built-in `crypto.scrypt` and verified with `crypto.timingSafeEqual`.
+  - Sessions store only SHA-256 token hashes in SQLite (`sessions`) and issue `HttpOnly; SameSite=Lax` cookies — resistant to `localStorage` XSS token theft, supporting instant logout/revocation and native cookie auth for `.xlsx` report downloads.
+- **Server-Enforced RBAC & Anti-IDOR (Broken Access Control Protection):**
+  - Every `/api/*` endpoint (except `/api/health` and `/api/auth/login`) enforces `requireAuth` and `requireRole(...)` on the server — never relying solely on frontend UI hiding.
+  - **Object-Level Ownership (Anti-IDOR):** `shifts` and `orders` store `opened_by_user_id` / `created_by_user_id`. A cashier (`kasir2`) attempting to close another cashier's (`kasir1`) shift is rejected with `403 SHIFT_OWNERSHIP_DENIED`, and attempting to read or pay another cashier's order returns `404 ORDER_NOT_FOUND` (anti-enumeration).
+  - **Anti-Spoofing:** Actor names (`openedBy`, `closedBy`, `cashierAlias`, `recordedBy`, `actedBy`) are derived exclusively from the authenticated server session, ignoring spoofed request body fields.
+- **Atomic Concurrency & Idempotency:**
+  - Stock transfers, checkouts, and payment confirmations execute inside SQLite `BEGIN IMMEDIATE` transactions with `CHECK (quantity >= 0)` constraints and `requestId` idempotency keys.
+  - Two concurrent checkouts racing for the final available serving are guaranteed to produce exactly one `201 Created` and one `409 Conflict` without negative stock.
+- **Security Hardening & Clean Code:**
+  - Baseline security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `x-powered-by` disabled), sliding-window IP login rate limiter (`429 Too Many Requests`), strict positive-integer & `YYYY-MM-DD` date validation, modular domain routers (`server/routes/*`), and batched SQL hydration in `kitchenService.ts` (eliminating N+1 queries).
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+  UI["React 19 + Vite SPA\n(Role-Aware UI)"] -->|"HttpOnly Session Cookie\nJSON / XLSX"| MW["Express 4 API\nSecurity Headers · Rate Limit\nrequireAuth · requireRole"]
+  MW --> Routes["Modular Domain Routers\nauth · inventory · shift\ncashier · kitchen · report"]
+  Routes --> Services["Transactional Services\nAnti-IDOR Ownership\nBEGIN IMMEDIATE · Idempotency"]
+  Services --> DB[("SQLite (node:sqlite)\nVersioned Migrations 001–004")]
+  Services --> XLSX["ExcelJS Workbook\nDaily & Monthly .xlsx"]
+```
+
+### Role-Based Access Control (RBAC) Matrix
+
+| Capability / Endpoint Group | `owner` | `cashier` | `kitchen` | Ownership / Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| Inventory & Menu Catalog (Read) | Yes | Yes | Yes | Operational stock & available servings |
+| Warehouse Stock Receiving (`POST /api/inventory/receipts`) | Yes | No | No | Owner-only receiving |
+| Warehouse → Operations Transfer (`POST /api/inventory/transfers`) | Yes | No | Yes | Attributed to `Barista` or `Kitchen` |
+| Shifts (`GET/POST /api/shifts*`) | Yes | Yes | No | **Anti-IDOR:** Cashiers can only close their own shift (`403`) |
+| POS Checkout & Payments (`GET/POST /api/orders*`, `/payments*`) | Yes | Yes | No | **Anti-IDOR:** Cashiers only see/pay own orders (`404` anti-enumeration) |
+| Kitchen Queue Advance (`PATCH /api/kitchen/tickets/:id/advance`) | Yes | No | Yes | Cashiers have read-only queue visibility |
+| Daily/Monthly Reports & `.xlsx` Exports (`/api/reports/*`) | Yes | No | No | Strictly owner-only financial reporting |
+| Reset Demo Dataset (`POST /api/demo/reset`) | Yes | No | No | Preserves seeded users & active sessions |
+
+---
+
+## Demo Accounts
+
+Four demo accounts are idempotently seeded for immediate local testing (also available as one-click buttons on the Login screen):
+
+| Username | Password | Role | Display Name | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `owner` | `caflow-owner` | `owner` | Rina (Owner) | Full access: Reports, Excel export, Warehouse, POS, Kitchen, Demo Reset |
+| `kasir1` | `caflow-kasir` | `cashier` | Budi (Kasir 1) | Primary cashier for shifts, checkout & simulated payments |
+| `kasir2` | `caflow-kasir` | `cashier` | Sari (Kasir 2) | Second cashier to test/verify Anti-IDOR across shifts & orders |
+| `kitchen` | `caflow-kitchen` | `kitchen` | Dina (Barista & Kitchen) | Kitchen ticket progression & warehouse-to-operations transfers |
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
 | :--- | :--- |
-| **Runtime** | Node.js `v24.21.0` (`>= 24.0.0`, memakai driver SQLite bawaan `node:sqlite`) |
-| **Frontend** | React 19, TypeScript, Vite 6, CSS biasa (*Alabaster & Deep Burgundy*), font *self-hosted* (`Plus Jakarta Sans`, `Fraunces`, `JetBrains Mono`) |
-| **Backend** | Express 4 (satu proses API + penyajian build klien pada mode produksi) |
-| **Database** | SQLite di disk (`data/caflow.sqlite`, tidak masuk Git), *parameterized SQL*, *foreign keys*, *unique constraints*, dan `CHECK (quantity >= 0)` |
-| **Ekspor** | `exceljs` |
-| **Pengujian** | `node:test` + `tsx` terhadap database SQLite sementara yang terisolasi |
+| **Runtime** | Node.js `>= 24.0.0` (built-in `node:sqlite`, `node:crypto`, `node:test`) |
+| **Frontend** | React 19, TypeScript 5.8, Vite 6, custom CSS (*Alabaster & Deep Burgundy*), self-hosted fonts (`Fraunces`, `Plus Jakarta Sans`, `JetBrains Mono`) |
+| **Backend** | Express 4 (modular domain routers, centralized error handling, single-process production build) |
+| **Database** | SQLite on disk (`data/caflow.sqlite`, git-ignored), parameterized SQL, foreign keys, `CHECK` constraints, versioned migrations (`001`–`004`) |
+| **Reporting** | `exceljs` for WIB daily detail, daily summary, and monthly recap `.xlsx` workbooks |
+| **Testing & CI** | `node:test` + `tsx` against isolated temporary SQLite databases, automated in GitHub Actions |
 
 ---
 
-## Struktur Proyek
+## Project Structure
 
 ```text
-caflow/
-├── client/                      # Aplikasi web React + TypeScript + Vite
+caflow-atas-kota/
+├── client/                         # React 19 + TypeScript + Vite frontend
 │   └── src/
-│       ├── api/                 # Klien HTTP API
-│       ├── components/          # Komponen bersama (Modal aksesibel, ikon SVG)
-│       ├── pages/               # InventoryPage, CashierPage, KitchenPage, ShiftPage, ReportPage
-│       └── styles/              # Stylesheet utama (responsif desktop & mobile)
-├── server/                      # Express API, migrasi SQLite, dan layanan bisnis
+│       ├── api/                    # Typed HTTP client (same-origin cookie auth)
+│       ├── components/             # Shared UI components (Modal, SVG icons)
+│       ├── pages/                  # LoginPage, InventoryPage, CashierPage, KitchenPage, ShiftPage, ReportPage
+│       └── styles/                 # Alabaster & Deep Burgundy responsive stylesheet
+├── server/                         # Express 4 API, SQLite migrations & business services
 │   ├── db/
-│   │   ├── connection.ts        # Koneksi node:sqlite & helper transaksi BEGIN IMMEDIATE
-│   │   ├── migrate.ts           # Runner migrasi SQL berversi
-│   │   ├── migrations/          # 001–003 skema inventori, mutasi, shift, POS, kitchen
-│   │   └── seed.ts              # Seed data simulasi idempoten
-│   ├── routes/                  # HTTP handler tipis (/api/*)
-│   ├── services/                # Aturan transaksi: inventory, shift, cashier, kitchen, report, excel
-│   └── utils/                   # Konversi satuan, zona waktu WIB, kode referensi, error
-├── tests/                       # Tes integrasi DB, HTTP, konkurensi, dan validasi Excel
-└── .github/workflows/ci.yml     # Pipeline CI (typecheck, migrasi/seed, test, build)
+│   │   ├── connection.ts           # node:sqlite connection & BEGIN IMMEDIATE helper
+│   │   ├── migrate.ts              # Versioned SQL migration runner
+│   │   ├── migrations/             # 001–004 schema (inventory, movements, POS, users/sessions/ownership)
+│   │   └── seed.ts                 # Idempotent demo seed (65 menus, 27 ingredients, 4 demo users)
+│   ├── middleware/                 # authMiddleware (requireAuth/requireRole), securityMiddleware (headers/rate limit)
+│   ├── routes/                     # Modular routers: auth, system, inventory, shift, cashier, kitchen, report
+│   ├── services/                   # Transactional business logic + Excel export + authService
+│   └── utils/                      # Strict validators, unit conversion, WIB time helpers, reference codes, errors
+├── tests/                          # 6 integration, concurrency, Excel & security test suites
+├── docs/                           # Architecture specs, implementation plans & UI screenshots
+└── .github/workflows/ci.yml        # GitHub Actions CI (typecheck, migrations/seed, tests, build)
 ```
 
 ---
 
-## Memulai di Lokal
+## Getting Started Locally
 
-> **Catatan Windows PowerShell:** Jika `npm` terblokir oleh *PowerShell Execution Policy* (`npm.ps1 cannot be loaded`), jalankan menggunakan **`npm.cmd`** seperti pada contoh berikut. Di macOS/Linux atau Git Bash, cukup gunakan `npm`.
+> **Windows PowerShell Note:** If `npm` is blocked by PowerShell Execution Policy, use `npm.cmd` (as shown below). On macOS/Linux/Git Bash, use `npm`.
 
 ```powershell
-# 1. Pasang dependensi sesuai lockfile
+# 1. Install dependencies from lockfile
 npm.cmd ci
 
-# 2. Jalankan migrasi database SQLite
+# 2. Apply SQLite migrations (001–004)
 npm.cmd run db:migrate
 
-# 3. Isi katalog & saldo awal simulasi (aman dijalankan berulang / idempoten)
+# 3. Seed simulated catalog (65 menus, 27 ingredients) and 4 demo accounts
 npm.cmd run db:seed
 
-# 4. Jalankan mode pengembangan (API localhost:3001 + UI localhost:5173)
+# 4. Run development mode (API on localhost:3001 + Vite UI on localhost:5173)
 npm.cmd run dev
 ```
 
-Setelah server berjalan, buka **`http://127.0.0.1:5173`** di browser.
+Open **`http://127.0.0.1:5173`** in your browser and sign in with any demo account.
 
-Untuk menjalankan versi build produksi dalam satu proses:
+To run the single-process production build:
 
 ```powershell
 npm.cmd run build
 npm.cmd start
 ```
 
-Lalu buka **`http://127.0.0.1:3001`**. Secara default server hanya mengikat ke `127.0.0.1` (`localhost`). Lokasi file SQLite dapat diatur lewat variabel lingkungan `CAFLOW_DB_PATH` (lihat `.env.example`).
+Then open **`http://127.0.0.1:3001`**. By default the server binds strictly to `127.0.0.1`. Database location can be configured via `CAFLOW_DB_PATH` (see `.env.example`).
 
 ---
 
-## Data Simulasi & Contoh Alur Penggunaan
-
-Perintah `npm.cmd run db:seed` bersifat **idempoten** (menjalankannya ulang tidak menggandakan saldo). Data bawaan menyertakan katalog bahan dan menu simulasi, termasuk pasangan uji sederhana:
-
-* **Biji Kopi House Blend** (`ING-BEANS-01`): saldo awal `2.000 g` di Gudang dan `0 g` di Operasional.
-* **Americano Demo** (`MNU-AMERICANO-01`): harga `Rp15.000` dengan resep `18 g` biji kopi per gelas.
-* Katalog tambahan: Susu UHT Full Cream, Sirup Gula Aren, Gelas Cup 12oz, Bubuk Matcha, Croissant Butter, serta menu pendukungnya.
-
-**Contoh alur penelusuran end-to-end:**
-1. **Inventori**: Transfer `1 kg` Biji Kopi House Blend ke **Barista** → saldo menjadi `1.000 g` Gudang dan `1.000 g` Operasional, tercatat sebagai dua baris mutasi berpasangan (`transfer_out` dan `transfer_in`) dalam satu referensi `TRF-...`.
-2. **Shift & Kasir**: Buka shift, lalu *checkout* `2` gelas Americano Demo (`Rp30.000`) → `36 g` direservasi (`964 g` tersedia). Setelah pembayaran simulasi dikonfirmasi, reservasi menjadi `0 g`, stok Operasional menjadi `964 g`, Gudang tetap `1.000 g`, dan terbentuk satu tiket dapur (`KTC-...`).
-3. **Kitchen**: Perbarui status tiket `Menunggu → Diproses → Siap → Selesai` — stok operasional tetap `964 g`.
-4. **Laporan**: Pilih tanggal WIB terkait → menampilkan `1` transaksi lunas, `2` item terjual, `Rp30.000` penjualan kotor, dan `36 g` pemakaian resep (terpisah dari transfer `1.000 g`), cocok dengan hasil ekspor `.xlsx`.
-
----
-
-## Pengujian & Verifikasi
+## Testing & Verification
 
 ```powershell
-# Periksa tipe TypeScript (server & client)
+# TypeScript typecheck (server & client)
 npm.cmd run typecheck
 
-# Jalankan seluruh tes integrasi & transaksi pada database SQLite sementara
+# Run all 6 integration, concurrency, Excel, and security test suites
 npm.cmd test
 
-# Build produksi (dist/server & dist/client)
+# Build production server and client bundles
 npm.cmd run build
 ```
 
-Ringkasan cakupan pengujian di direktori `tests/`:
-* `01-migrations-and-seed.test.ts` — idempotensi migrasi & seed ganda, endpoint `/api/health` & `/api/inventory`, serta persistensi data.
-* `02-inventory-transfer.test.ts` — transfer gudang ke operasional, retry idempoten (`requestId`), penolakan saldo tidak cukup, konversi unit `kg`/`L`, serta validasi satuan dan pecahan `pcs`.
-* `03-cashier-payment-kitchen.test.ts` — reservasi stok saat *checkout*, blokir tutup shift dengan pembayaran tertunda, konfirmasi pembayaran idempoten, pelepasan reservasi saat pembayaran gagal, transisi tiket dapur, dan *snapshot* tutup shift.
-* `04-reports-and-excel.test.ts` — pengelompokan tanggal WIB termasuk batas tengah malam (`00:05 WIB`), pemisahan transfer vs pemakaian resep, dan verifikasi isi sel file `.xlsx` dengan `exceljs`.
-* `05-e2e-concurrency-and-restart.test.ts` — alur HTTP penuh, dua *checkout* paralel untuk porsi terakhir yang tersedia, dan persistensi data setelah server dimulai ulang.
+Test suite coverage in `tests/`:
+- `01-migrations-and-seed.test.ts` — Idempotent migrations & seeding, demo reset, and restart persistence.
+- `02-inventory-transfer.test.ts` — Warehouse-to-operations transfers, `requestId` idempotency, insufficient stock rejection, unit conversions (`kg`/`L`), and fractional `pcs` rejection.
+- `03-cashier-payment-kitchen.test.ts` — Atomic checkout reservations, pending-payment shift close blocking, idempotent payment confirmation, failed payment reservation release, kitchen status transitions, and permanent shift close snapshots.
+- `04-reports-and-excel.test.ts` — WIB date bucketing across midnight boundaries (`00:05 WIB`), separation of transfers vs. recipe usage, and `.xlsx` cell verification via `exceljs`.
+- `05-e2e-concurrency-and-restart.test.ts` — Full authenticated HTTP workflow, parallel checkout race for the last available portion (`201` vs. `409`), and session + data persistence across server restart.
+- `06-auth-rbac-idor-security.test.ts` — `scrypt` password hashing, `HttpOnly; SameSite=Lax` cookies, session expiry & instant logout revocation, RBAC (`403`), Anti-IDOR across `kasir1` & `kasir2` (`403` shift close, `404` anti-enumeration order access/payment), anti-spoofing actor names, security headers, strict query/date validation (`400`), and login rate limiting (`429`).
 
 ---
 
-## Ruang Lingkup & Batasan
+## Scope & Limitations
 
-* **Pembayaran simulasi**: Tidak terhubung ke *payment gateway*, QRIS resmi, atau perangkat EDC.
-* **Metrik laporan**: Menampilkan penjualan kotor (omzet) dan pemakaian bahan berdasarkan resep; belum menghitung HPP, harga beli bahan, biaya operasional, pajak, atau laba bersih.
-* **Identitas petugas**: Menggunakan alias staf simulasi untuk jejak pencatatan, belum mencakup sistem autentikasi akun dan kontrol akses berbasis peran (RBAC).
-* **Lingkungan jalan**: Dioptimalkan untuk pemakaian lokal (`localhost`) dengan satu proses server dan satu file SQLite.
+- **Simulated Payments:** Cash, Transfer, and QRIS flows are simulated for operational/inventory verification and are not connected to a live payment gateway or EDC terminal.
+- **Financial Metrics:** Reports track gross sales (omzet) and recipe ingredient consumption; COGS/HPP, purchase cost, operating expenses, taxes, and net profit are outside the current scope.
+- **Deployment Model:** Optimized for single-node local execution with SQLite (`127.0.0.1`).
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
