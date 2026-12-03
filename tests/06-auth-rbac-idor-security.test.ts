@@ -17,6 +17,9 @@ test('authService hashes and verifies passwords with scrypt, manages sessions, a
     assert.ok(hash.startsWith('scrypt$'));
     assert.equal(verifyPassword('super-secret', hash), true);
     assert.equal(verifyPassword('wrong-password', hash), false);
+    // Non-hex or wrong-length stored hash must never verify as true (0-byte digest guard)
+    assert.equal(verifyPassword('anything', 'scrypt$salt$disabled'), false);
+    assert.equal(verifyPassword('anything', 'scrypt$salt$abcd'), false);
 
     const loginTime = '2026-12-03T08:00:00.000Z';
     const login = authenticateUser(ctx.db, 'owner', 'caflow-owner', loginTime);
@@ -178,11 +181,29 @@ test('HTTP security: auth cookies, RBAC, anti-IDOR, anti-spoofing, headers, vali
     });
     assert.equal(ownerClose.status, 200);
 
-    // 6. Strict query & date validation rejects malformed values with 400
+    // 6. Strict query, cookie & body validation rejects malformed values cleanly (never 500)
     assert.equal((await owner.fetch('/api/inventory/movements?limit=abc')).status, 400);
     assert.equal((await owner.fetch('/api/inventory/movements?ingredientId=-5')).status, 400);
     assert.equal((await owner.fetch('/api/reports/daily?date=../../etc/passwd')).status, 400);
     assert.equal((await owner.fetch('/api/reports/monthly?month=2026-130')).status, 400);
+
+    // Malformed percent-encoding in Cookie header must return 401 (never 500 URIError)
+    const malformedCookieRes = await fetch(`${srv.baseUrl}/api/auth/me`, {
+      headers: { Cookie: 'other=%ZZ; caflow_session=invalid' },
+    });
+    assert.equal(malformedCookieRes.status, 401);
+
+    // Malformed shiftId or null item in checkout body must return 400 (never 500)
+    const badShiftCheckout = await owner.postJson('/api/orders/checkout', {
+      shiftId: { bad: 1 },
+      items: [{ menuItemId: americano.id, quantity: 1 }],
+    });
+    assert.equal(badShiftCheckout.status, 400);
+
+    const nullItemCheckout = await owner.postJson('/api/orders/checkout', {
+      items: [null],
+    });
+    assert.equal(nullItemCheckout.status, 400);
 
     // 7. Logout immediately invalidates session cookie
     const logoutRes = await kasir1.postJson('/api/auth/logout');

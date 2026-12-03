@@ -69,15 +69,15 @@ export function verifyPassword(password: string, storedHash: string): boolean {
     return false;
   }
   const [, salt, expectedHex] = parts;
-  if (!salt || !expectedHex) {
+  if (!salt || !expectedHex || !/^[0-9a-f]+$/i.test(expectedHex) || expectedHex.length !== SCRYPT_KEY_LENGTH * 2) {
     return false;
   }
 
   const expectedBuf = Buffer.from(expectedHex, 'hex');
-  const actualBuf = crypto.scryptSync(password, salt, expectedBuf.length);
-  if (actualBuf.length !== expectedBuf.length) {
+  if (expectedBuf.length !== SCRYPT_KEY_LENGTH) {
     return false;
   }
+  const actualBuf = crypto.scryptSync(password, salt, SCRYPT_KEY_LENGTH);
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 

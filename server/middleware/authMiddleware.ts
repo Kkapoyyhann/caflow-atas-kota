@@ -22,17 +22,20 @@ declare global {
  * Parses an HTTP Cookie header into a key/value map without external middleware.
  */
 export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = Object.create(null);
   if (!cookieHeader) {
-    return {};
+    return cookies;
   }
-  const cookies: Record<string, string> = {};
   for (const part of cookieHeader.split(';')) {
     const eqIndex = part.indexOf('=');
     if (eqIndex <= 0) continue;
     const key = part.slice(0, eqIndex).trim();
     const val = part.slice(eqIndex + 1).trim();
-    if (key) {
+    if (!key) continue;
+    try {
       cookies[key] = decodeURIComponent(val);
+    } catch {
+      // Ignore malformed percent-encoding instead of crashing with URIError.
     }
   }
   return cookies;

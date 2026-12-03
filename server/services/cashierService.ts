@@ -335,7 +335,16 @@ export function checkoutOrder(
     throw new AppError(400, 'Data checkout belum lengkap.', 'VALIDATION_ERROR', fieldErrors);
   }
 
+  if (input.shiftId !== undefined && input.shiftId !== null) {
+    if (typeof input.shiftId !== 'number' || !Number.isInteger(input.shiftId) || input.shiftId <= 0) {
+      throw new AppError(400, 'Parameter shiftId tidak valid.', 'INVALID_PARAM');
+    }
+  }
+
   const normalizedItems = input.items.map((item, idx) => {
+    if (!item || typeof item !== 'object') {
+      throw new AppError(400, `Item #${idx + 1} memiliki format tidak valid.`, 'INVALID_MENU_ITEM');
+    }
     const menuItemId = Number(item.menuItemId);
     const quantity = Number(item.quantity);
     if (!Number.isInteger(menuItemId) || menuItemId <= 0) {
