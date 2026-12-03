@@ -1,22 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { api, ApiClientError, type ShiftItem } from '../api/client';
+import { api, ApiClientError, type AuthUser, type ShiftItem } from '../api/client';
 import { IconArrowRight, IconRefresh } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { formatIdr } from '../utils/format';
 
 interface ShiftPageProps {
+  currentUser: AuthUser;
   onShiftChanged: () => void;
   onNavigate: (tab: 'kasir') => void;
 }
 
-export function ShiftPage({ onShiftChanged, onNavigate }: ShiftPageProps) {
+export function ShiftPage({ currentUser, onShiftChanged, onNavigate }: ShiftPageProps) {
   const [activeShift, setActiveShift] = useState<ShiftItem | null>(null);
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Open shift form
-  const [openedBy, setOpenedBy] = useState('Kasir - Nadia');
   const [openingCash, setOpeningCash] = useState('200000');
   const [openLoading, setOpenLoading] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -24,7 +24,6 @@ export function ShiftPage({ onShiftChanged, onNavigate }: ShiftPageProps) {
 
   // Close shift modal
   const [closeModalOpen, setCloseModalOpen] = useState(false);
-  const [closedBy, setClosedBy] = useState('Kasir - Nadia');
   const [actualCash, setActualCash] = useState('');
   const [closingNotes, setClosingNotes] = useState('');
   const [closeLoading, setCloseLoading] = useState(false);
@@ -41,7 +40,6 @@ export function ShiftPage({ onShiftChanged, onNavigate }: ShiftPageProps) {
       setActiveShift(res.activeShift);
       setShifts(res.shifts);
       if (res.activeShift) {
-        setClosedBy(res.activeShift.openedBy);
         setActualCash(String(res.activeShift.summary.expectedCashIdr));
       }
     } catch (err) {
@@ -62,7 +60,7 @@ export function ShiftPage({ onShiftChanged, onNavigate }: ShiftPageProps) {
     setOpenFieldErrors({});
     try {
       await api.openShift({
-        openedBy,
+        openedBy: currentUser.displayName,
         openingCashIdr: Number(openingCash || 0),
       });
       await loadShifts();
@@ -86,7 +84,7 @@ export function ShiftPage({ onShiftChanged, onNavigate }: ShiftPageProps) {
     setCloseError(null);
     try {
       await api.closeShift(activeShift.id, {
-        closedBy,
+        closedBy: currentUser.displayName,
         actualCashIdr: actualCash.trim() === '' ? undefined : Number(actualCash),
         notes: closingNotes || undefined,
       });
@@ -250,18 +248,8 @@ export function ShiftPage({ onShiftChanged, onNavigate }: ShiftPageProps) {
               >
                 <div className="form-row">
                   <div className="form-field">
-                    <label htmlFor="shift-opened-by">Alias Kasir</label>
-                    <input
-                      id="shift-opened-by"
-                      type="text"
-                      value={openedBy}
-                      onChange={(e) => setOpenedBy(e.target.value)}
-                      placeholder="Contoh: Kasir - Nadia"
-                      aria-invalid={Boolean(openFieldErrors.openedBy)}
-                    />
-                    {openFieldErrors.openedBy && (
-                      <span className="field-error">{openFieldErrors.openedBy}</span>
-                    )}
+                    <label>Kasir Pembuka Shift (Dari Sesi Login)</label>
+                    <div className="actor-readonly-box">{currentUser.displayName}</div>
                   </div>
 
                   <div className="form-field">
@@ -379,13 +367,8 @@ export function ShiftPage({ onShiftChanged, onNavigate }: ShiftPageProps) {
             )}
 
             <div className="form-field">
-              <label htmlFor="shift-closed-by">Ditutup Oleh (Alias Demo)</label>
-              <input
-                id="shift-closed-by"
-                type="text"
-                value={closedBy}
-                onChange={(e) => setClosedBy(e.target.value)}
-              />
+              <label>Ditutup Oleh (Dari Sesi Login)</label>
+              <div className="actor-readonly-box">{currentUser.displayName}</div>
             </div>
 
             <div className="form-field">

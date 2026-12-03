@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   api,
   ApiClientError,
+  type AuthUser,
   type MenuCatalogItem,
   type OrderDetail,
   type PaymentMethod,
@@ -18,12 +19,13 @@ interface CartEntry {
 }
 
 interface CashierPageProps {
+  currentUser: AuthUser;
   activeShift: ShiftItem | null;
   onNavigate: (tab: 'shift' | 'kitchen' | 'inventori') => void;
   onDataChanged: () => void;
 }
 
-export function CashierPage({ activeShift, onNavigate, onDataChanged }: CashierPageProps) {
+export function CashierPage({ currentUser, activeShift, onNavigate, onDataChanged }: CashierPageProps) {
   const [menus, setMenus] = useState<MenuCatalogItem[]>([]);
   const [pendingOrders, setPendingOrders] = useState<OrderDetail[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,7 +33,7 @@ export function CashierPage({ activeShift, onNavigate, onDataChanged }: CashierP
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  const [cashierAlias, setCashierAlias] = useState<string>('Kasir - Nadia');
+  const cashierAlias = currentUser.displayName;
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -64,12 +66,6 @@ export function CashierPage({ activeShift, onNavigate, onDataChanged }: CashierP
   useEffect(() => {
     void loadCashierData();
   }, [loadCashierData]);
-
-  useEffect(() => {
-    if (activeShift?.openedBy) {
-      setCashierAlias(activeShift.openedBy);
-    }
-  }, [activeShift?.openedBy]);
 
   const categories = useMemo(() => {
     const unique = Array.from(new Set(menus.map((m) => m.category)));
@@ -493,14 +489,8 @@ export function CashierPage({ activeShift, onNavigate, onDataChanged }: CashierP
             </div>
 
             <div className="form-field" style={{ marginBottom: '0.85rem' }}>
-              <label htmlFor="cashier-alias">Kasir Bertugas (Alias Demo)</label>
-              <input
-                id="cashier-alias"
-                type="text"
-                value={cashierAlias}
-                onChange={(e) => setCashierAlias(e.target.value)}
-                placeholder="Contoh: Kasir - Nadia"
-              />
+              <label>Kasir Bertugas (Dari Sesi Login)</label>
+              <div className="actor-readonly-box">{cashierAlias}</div>
             </div>
 
             {checkoutError && (

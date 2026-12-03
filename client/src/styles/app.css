@@ -1465,3 +1465,200 @@ table.data-table .num {
     border-bottom: none;
   }
 }
+
+
+/* --- Authentication & Role-Aware Shell --- */
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.25rem;
+  background: radial-gradient(circle at top left, #f6ece6 0%, var(--bg-canvas, #faf7f2) 55%);
+}
+
+.login-shell {
+  width: 100%;
+  max-width: 960px;
+  display: grid;
+  grid-template-columns: minmax(300px, 400px) minmax(300px, 1fr);
+  gap: 1.5rem;
+  align-items: stretch;
+}
+
+.login-card,
+.login-demo-panel {
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-subtle, #e7dfd5);
+  border-radius: 16px;
+  padding: 1.75rem;
+  box-shadow: 0 12px 32px rgba(90, 21, 34, 0.06);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.login-brand-mark {
+  background: var(--accent, #6b1525);
+  color: #fff;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.login-title {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.15;
+}
+
+.login-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted, #6f625c);
+}
+
+.login-lead {
+  margin: 0 0 1.25rem;
+  font-size: 0.88rem;
+  color: var(--text-secondary, #4d423c);
+  line-height: 1.5;
+}
+
+.login-demo-header h2 {
+  margin: 0.55rem 0 0.35rem;
+  font-size: 1.15rem;
+}
+
+.login-demo-header p {
+  margin: 0 0 1rem;
+  font-size: 0.85rem;
+  color: var(--text-muted, #6f625c);
+  line-height: 1.45;
+}
+
+.demo-account-grid {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.demo-account-btn {
+  text-align: left;
+  background: var(--bg-canvas, #faf7f2);
+  border: 1px solid var(--border-subtle, #e7dfd5);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.demo-account-btn:hover:not(:disabled) {
+  border-color: var(--accent, #6b1525);
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+.demo-account-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.demo-account-creds {
+  font-size: 0.78rem;
+  color: var(--accent, #6b1525);
+}
+
+.demo-account-desc {
+  font-size: 0.8rem;
+  color: var(--text-muted, #6f625c);
+  line-height: 1.35;
+}
+
+.role-badge-owner {
+  background: #6b1525;
+  color: #fff;
+}
+
+.role-badge-cashier {
+  background: #e9f2ec;
+  color: #1e603b;
+}
+
+.role-badge-kitchen {
+  background: #f5ebd6;
+  color: #7c4d0f;
+}
+
+.rail-user-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.rail-user-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rail-user-info strong {
+  font-size: 0.84rem;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-user-role {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.rail-logout-btn {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rail-logout-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.actor-readonly-box {
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  background: var(--bg-canvas, #faf7f2);
+  border: 1px solid var(--border-subtle, #e7dfd5);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary, #2b1f1c);
+}
+
+@media (max-width: 820px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+  }
+}

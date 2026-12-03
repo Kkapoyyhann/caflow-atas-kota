@@ -2,15 +2,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import type { DatabaseSync } from 'node:sqlite';
-import { createApiRouter } from './routes/apiRoutes.js';
+import { securityHeadersMiddleware, type LoginRateLimiterOptions } from './middleware/securityMiddleware.js';
+import { createApiRouter } from './routes/index.js';
 import { isAppError } from './utils/errors.js';
 
-export function createApp(db: DatabaseSync, options: { staticClientDir?: string } = {}) {
+export interface CreateAppOptions {
+  staticClientDir?: string;
+  loginRateLimit?: LoginRateLimiterOptions;
+}
+
+export function createApp(db: DatabaseSync, options: CreateAppOptions = {}) {
   const app = express();
 
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware());
   app.use(express.json({ limit: '1mb' }));
 
-  app.use('/api', createApiRouter(db));
+  app.use('/api', createApiRouter(db, { loginRateLimit: options.loginRateLimit }));
 
   app.use('/api', (_req, res) => {
     res.status(404).json({

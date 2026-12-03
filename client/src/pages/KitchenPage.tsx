@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { api, ApiClientError, type KitchenTicket } from '../api/client';
+import { api, ApiClientError, type AuthUser, type KitchenTicket } from '../api/client';
 import { IconArrowRight, IconRefresh } from '../components/Icons';
 
 interface KitchenPageProps {
+  currentUser: AuthUser;
   onNavigate: (tab: 'kasir') => void;
   onTicketsChanged?: () => void;
 }
@@ -33,11 +34,13 @@ function statusBadgeClass(status: KitchenTicket['status']): string {
   }
 }
 
-export function KitchenPage({ onNavigate, onTicketsChanged }: KitchenPageProps) {
+export function KitchenPage({ currentUser, onNavigate, onTicketsChanged }: KitchenPageProps) {
+  const canAdvanceTickets = currentUser.role === 'owner' || currentUser.role === 'kitchen';
+  const canOpenCashier = currentUser.role === 'owner' || currentUser.role === 'cashier';
   const [tickets, setTickets] = useState<KitchenTicket[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actedBy, setActedBy] = useState<string>('Barista - Raka');
+  const actedBy = currentUser.displayName;
   const [includeCompleted, setIncludeCompleted] = useState<boolean>(true);
   const [advancingId, setAdvancingId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -111,14 +114,10 @@ export function KitchenPage({ onNavigate, onTicketsChanged }: KitchenPageProps) 
           }}
         >
           <div className="form-field" style={{ minWidth: '240px', flex: '1 1 260px' }}>
-            <label htmlFor="kitchen-actor">Petugas Dapur / Barista (Alias Demo)</label>
-            <input
-              id="kitchen-actor"
-              type="text"
-              value={actedBy}
-              onChange={(e) => setActedBy(e.target.value)}
-              placeholder="Contoh: Barista - Raka"
-            />
+            <label>Petugas Dapur / Barista (Dari Sesi Login)</label>
+            <div className="actor-readonly-box">
+              {actedBy} {!canAdvanceTickets ? '· Mode Pantau Saja' : ''}
+            </div>
           </div>
 
           <label
@@ -173,14 +172,16 @@ export function KitchenPage({ onNavigate, onTicketsChanged }: KitchenPageProps) 
               Belum ada pesanan lunas yang perlu disiapkan. Selesaikan pembayaran di halaman Kasir
               agar tiket muncul otomatis di sini.
             </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onNavigate('kasir')}
-            >
-              <span>Buka Layar Kasir</span>
-              <IconArrowRight size={14} />
-            </button>
+            {canOpenCashier && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onNavigate('kasir')}
+              >
+                <span>Buka Layar Kasir</span>
+                <IconArrowRight size={14} />
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -234,7 +235,7 @@ export function KitchenPage({ onNavigate, onTicketsChanged }: KitchenPageProps) 
                     )}
                   </div>
 
-                  {actionText && (
+                  {actionText && canAdvanceTickets && (
                     <button
                       type="button"
                       className="btn btn-primary btn-block"

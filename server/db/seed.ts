@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase, runImmediateTransaction } from './connection.js';
 import { runMigrations } from './migrate.js';
+import { seedDemoUsers } from '../services/authService.js';
 
 export interface DemoIngredientSeed {
   code: string;
@@ -881,14 +882,16 @@ export function seedDemoData(db: DatabaseSync): {
         insertRecipe.run(menuRow.id, ingredientId, line.quantityBase);
       }
     }
+
+    seedDemoUsers(db, now);
   });
 
   return { ingredientsSeeded, menusSeeded };
 }
 
 /**
- * Resets all simulated demo records back to the pristine initial balances
- * (useful during repeated classroom demo rehearsals).
+ * Resets all simulated operational demo records back to the pristine initial balances
+ * while preserving user accounts and active sessions.
  */
 export function resetDemoDatabase(db: DatabaseSync): {
   ingredientsSeeded: number;
@@ -908,7 +911,7 @@ export function resetDemoDatabase(db: DatabaseSync): {
       DELETE FROM recipe_lines;
       DELETE FROM menu_items;
       DELETE FROM ingredients;
-      DELETE FROM sqlite_sequence;
+      DELETE FROM sqlite_sequence WHERE name NOT IN ('users', 'sessions');
     `);
   });
 

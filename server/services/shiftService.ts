@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { runImmediateTransaction } from '../db/connection.js';
+import type { UserRole } from './authService.js';
 import { AppError } from '../utils/errors.js';
 import { generateReferenceCode } from '../utils/references.js';
 import { formatUtcToWibDateTime, getNowUtcIso } from '../utils/time.js';
@@ -23,10 +24,12 @@ export interface ShiftView {
   shiftCode: string;
   status: 'open' | 'closed';
   openedBy: string;
+  openedByUserId: number | null;
   openedAtUtc: string;
   openedAtWib: string;
   openingCashIdr: number;
   closedBy: string | null;
+  closedByUserId: number | null;
   closedAtUtc: string | null;
   closedAtWib: string | null;
   actualCashIdr: number | null;
@@ -39,9 +42,11 @@ interface RawShiftRow {
   shiftCode: string;
   status: 'open' | 'closed';
   openedBy: string;
+  openedByUserId: number | null;
   openedAtUtc: string;
   openingCashIdr: number;
   closedBy: string | null;
+  closedByUserId: number | null;
   closedAtUtc: string | null;
   actualCashIdr: number | null;
   closingNotes: string | null;
@@ -122,10 +127,12 @@ function mapShiftRow(db: DatabaseSync, row: RawShiftRow): ShiftView {
     shiftCode: row.shiftCode,
     status: row.status,
     openedBy: row.openedBy,
+    openedByUserId: row.openedByUserId ?? null,
     openedAtUtc: row.openedAtUtc,
     openedAtWib: formatUtcToWibDateTime(row.openedAtUtc),
     openingCashIdr: row.openingCashIdr,
     closedBy: row.closedBy,
+    closedByUserId: row.closedByUserId ?? null,
     closedAtUtc: row.closedAtUtc,
     closedAtWib: row.closedAtUtc ? formatUtcToWibDateTime(row.closedAtUtc) : null,
     actualCashIdr: row.actualCashIdr,
@@ -134,26 +141,25 @@ function mapShiftRow(db: DatabaseSync, row: RawShiftRow): ShiftView {
   };
 }
 
+const SHIFT_SELECT_COLUMNS = `
+  id,
+  shift_code AS shiftCode,
+  status,
+  opened_by AS openedBy,
+  opened_by_user_id AS openedByUserId,
+  opened_at AS openedAtUtc,
+  opening_cash_idr AS openingCashIdr,
+  closed_by AS closedBy,
+  closed_by_user_id AS closedByUserId,
+  closed_at AS closedAtUtc,
+  actual_cash_idr AS actualCashIdr,
+  closing_notes AS closingNotes,
+  closing_summary_json AS closingSummaryJson
+`;
+
 export function getShiftById(db: DatabaseSync, shiftId: number): ShiftView | null {
   const row = db
-    .prepare(
-      `
-      SELECT
-        id,
-        shift_code AS shiftCode,
-        status,
-        opened_by AS openedBy,
-        opened_at AS openedAtUtc,
-        opening_cash_idr AS openingCashIdr,
-        closed_by AS closedBy,
-        closed_at AS closedAtUtc,
-        actual_cash_idr AS actualCashIdr,
-        closing_notes AS closingNotes,
-        closing_summary_json AS closingSummaryJson
-      FROM shifts
-      WHERE id = ?
-      `,
-    )
+    .prepare(`SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts WHERE id = ?`)
     .get(shiftId) as RawShiftRow | undefined;
 
   return row ? mapShiftRow(db, row) : null;
@@ -161,26 +167,7 @@ export function getShiftById(db: DatabaseSync, shiftId: number): ShiftView | nul
 
 export function getOpenShift(db: DatabaseSync): ShiftView | null {
   const row = db
-    .prepare(
-      `
-      SELECT
-        id,
-        shift_code AS shiftCode,
-        status,
-        opened_by AS openedBy,
-        opened_at AS openedAtUtc,
-        opening_cash_idr AS openingCashIdr,
-        closed_by AS closedBy,
-        closed_at AS closedAtUtc,
-        actual_cash_idr AS actualCashIdr,
-        closing_notes AS closingNotes,
-        closing_summary_json AS closingSummaryJson
-      FROM shifts
-      WHERE status = 'open'
-      ORDER BY id DESC
-      LIMIT 1
-      `,
-    )
+    .prepare(`SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1`)
     .get() as RawShiftRow | undefined;
 
   return row ? mapShiftRow(db, row) : null;
@@ -188,25 +175,7 @@ export function getOpenShift(db: DatabaseSync): ShiftView | null {
 
 export function listShifts(db: DatabaseSync, limit = 50): ShiftView[] {
   const rows = db
-    .prepare(
-      `
-      SELECT
-        id,
-        shift_code AS shiftCode,
-        status,
-        opened_by AS openedBy,
-        opened_at AS openedAtUtc,
-        opening_cash_idr AS openingCashIdr,
-        closed_by AS closedBy,
-        closed_at AS closedAtUtc,
-        actual_cash_idr AS actualCashIdr,
-        closing_notes AS closingNotes,
-        closing_summary_json AS closingSummaryJson
-      FROM shifts
-      ORDER BY opened_at DESC, id DESC
-      LIMIT ?
-      `,
-    )
+    .prepare(`SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts ORDER BY opened_at DESC, id DESC LIMIT ?`)
     .all(limit) as unknown as RawShiftRow[];
 
   return rows.map((row) => mapShiftRow(db, row));
@@ -214,7 +183,7 @@ export function listShifts(db: DatabaseSync, limit = 50): ShiftView[] {
 
 export function openShift(
   db: DatabaseSync,
-  input: { openedBy: unknown; openingCashIdr?: unknown },
+  input: { openedBy: unknown; openingCashIdr?: unknown; openedByUserId?: number },
   nowUtc = getNowUtcIso(),
 ): ShiftView {
   const fieldErrors: Record<string, string> = {};
@@ -249,11 +218,11 @@ export function openShift(
     const result = db
       .prepare(
         `
-        INSERT INTO shifts (shift_code, status, opened_by, opened_at, opening_cash_idr)
-        VALUES (?, 'open', ?, ?, ?)
+        INSERT INTO shifts (shift_code, status, opened_by, opened_by_user_id, opened_at, opening_cash_idr)
+        VALUES (?, 'open', ?, ?, ?, ?)
         `,
       )
-      .run(shiftCode, openedBy, nowUtc, rawCash);
+      .run(shiftCode, openedBy, input.openedByUserId ?? null, nowUtc, rawCash);
 
     return getShiftById(db, Number(result.lastInsertRowid))!;
   });
@@ -262,7 +231,13 @@ export function openShift(
 export function closeShift(
   db: DatabaseSync,
   shiftId: number,
-  input: { closedBy: unknown; actualCashIdr?: unknown; notes?: unknown },
+  input: {
+    closedBy: unknown;
+    actualCashIdr?: unknown;
+    notes?: unknown;
+    closedByUserId?: number;
+    actorRole?: UserRole;
+  },
   nowUtc = getNowUtcIso(),
 ): ShiftView {
   const fieldErrors: Record<string, string> = {};
@@ -289,14 +264,36 @@ export function closeShift(
 
   return runImmediateTransaction(db, () => {
     const row = db
-      .prepare('SELECT id, shift_code, status, opening_cash_idr FROM shifts WHERE id = ?')
+      .prepare(
+        'SELECT id, shift_code, status, opening_cash_idr, opened_by_user_id FROM shifts WHERE id = ?',
+      )
       .get(shiftId) as
-      | { id: number; shift_code: string; status: string; opening_cash_idr: number }
+      | {
+          id: number;
+          shift_code: string;
+          status: string;
+          opening_cash_idr: number;
+          opened_by_user_id: number | null;
+        }
       | undefined;
 
     if (!row) {
       throw new AppError(404, 'Shift tidak ditemukan.', 'SHIFT_NOT_FOUND');
     }
+
+    // Anti-IDOR: a cashier may only close a shift they opened; owners may override any shift.
+    if (
+      input.actorRole === 'cashier' &&
+      input.closedByUserId !== undefined &&
+      row.opened_by_user_id !== input.closedByUserId
+    ) {
+      throw new AppError(
+        403,
+        'Kasir hanya dapat menutup shift yang dibukanya sendiri. Hubungi Owner jika perlu menutup shift staf lain.',
+        'SHIFT_OWNERSHIP_DENIED',
+      );
+    }
+
     if (row.status !== 'open') {
       throw new AppError(409, `Shift ${row.shift_code} sudah ditutup sebelumnya.`, 'SHIFT_ALREADY_CLOSED');
     }
@@ -329,13 +326,14 @@ export function closeShift(
       SET
         status = 'closed',
         closed_by = ?,
+        closed_by_user_id = ?,
         closed_at = ?,
         actual_cash_idr = ?,
         closing_notes = ?,
         closing_summary_json = ?
       WHERE id = ?
       `,
-    ).run(closedBy, nowUtc, actualCashIdr, notes, JSON.stringify(summary), shiftId);
+    ).run(closedBy, input.closedByUserId ?? null, nowUtc, actualCashIdr, notes, JSON.stringify(summary), shiftId);
 
     return getShiftById(db, shiftId)!;
   });
