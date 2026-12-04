@@ -5,7 +5,6 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-7A1C2D.svg)
 
 **Caflow** is a fullstack TypeScript web application built for **Atas Kota Coffee & Space** (Patemon, Gunungpati, Semarang) as a university software engineering portfolio project. It unifies **warehouse stock receiving**, **bar/kitchen operational inventory**, **POS checkout & simulated payments**, **kitchen ticket queues**, **cashier shift reconciliation**, and **WIB (`Asia/Jakarta`) daily/monthly Excel reporting** into a single auditable transactional flow.
 
@@ -113,7 +112,7 @@ caflow-atas-kota/
 │   ├── services/                   # Transactional business logic + Excel export + authService
 │   └── utils/                      # Strict validators, unit conversion, WIB time helpers, reference codes, errors
 ├── tests/                          # 6 integration, concurrency, Excel & security test suites
-├── docs/                           # Architecture specs, implementation plans & UI screenshots
+├── docs/                           # UI screenshots
 └── .github/workflows/ci.yml        # GitHub Actions CI (typecheck, migrations/seed, tests, build)
 ```
 
@@ -181,6 +180,8 @@ Test suite coverage in `tests/`:
 
 ---
 
-## License
+## Credits & Attribution
 
-This project is licensed under the [MIT License](LICENSE).
+Originally developed as a university software engineering group project for **Atas Kota Coffee & Space**, and subsequently extended with `HttpOnly` session authentication, RBAC, anti-IDOR ownership checks, modular domain routing, and automated security tests for portfolio demonstration.
+
+All Rights Reserved — shared for educational and portfolio review purposes.
