@@ -38,7 +38,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ReactNode; roles:
     id: 'inventori',
     label: 'Inventori',
     icon: <IconInventory size={18} />,
-    roles: ['owner', 'cashier', 'kitchen'],
+    roles: ['owner', 'cashier', 'kitchen', 'warehouse'],
   },
   { id: 'shift', label: 'Shift', icon: <IconShift size={18} />, roles: ['owner', 'cashier'] },
   { id: 'laporan', label: 'Laporan', icon: <IconReport size={18} />, roles: ['owner'] },
@@ -48,6 +48,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   owner: 'Owner',
   cashier: 'Kasir',
   kitchen: 'Kitchen / Barista',
+  warehouse: 'Staf Gudang',
 };
 
 function getDefaultTabForRole(role: UserRole): TabId {
@@ -137,16 +138,17 @@ export function App() {
     if (!currentUser) return;
     try {
       const canAccessShifts = currentUser.role === 'owner' || currentUser.role === 'cashier';
+      const canAccessKitchen = currentUser.role !== 'warehouse';
       const [healthRes, invRes, kitchenRes, shiftRes, pendingRes] = await Promise.all([
         api.getHealth(),
         api.getInventory(),
-        api.getKitchenTickets(false),
+        canAccessKitchen ? api.getKitchenTickets(false) : Promise.resolve(null),
         canAccessShifts ? api.getShifts() : Promise.resolve(null),
         canAccessShifts ? api.getPendingOrders() : Promise.resolve(null),
       ]);
       setHealth(healthRes);
       setLowStockCount(invRes.items.filter((i) => i.status !== 'ok').length);
-      setActiveKitchenCount(kitchenRes.tickets.length);
+      setActiveKitchenCount(kitchenRes ? kitchenRes.tickets.length : 0);
       setActiveShift(shiftRes ? shiftRes.activeShift : null);
       setPendingOrdersCount(pendingRes ? pendingRes.orders.length : 0);
     } catch (err) {

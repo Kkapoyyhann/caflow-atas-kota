@@ -52,26 +52,27 @@ flowchart LR
 
 ### Role-Based Access Control (RBAC) Matrix
 
-| Capability / Endpoint Group | `owner` | `cashier` | `kitchen` | Ownership / Notes |
-| :--- | :---: | :---: | :---: | :--- |
-| Inventory & Menu Catalog (Read) | Yes | Yes | Yes | Operational stock & available servings |
-| Warehouse Stock Receiving (`POST /api/inventory/receipts`) | Yes | No | No | Owner-only receiving |
-| Warehouse → Operations Transfer (`POST /api/inventory/transfers`) | Yes | No | Yes | Attributed to `Barista` or `Kitchen` |
-| Shifts (`GET/POST /api/shifts*`) | Yes | Yes | No | **Anti-IDOR:** Cashiers can only close their own shift (`403`) |
-| POS Checkout & Payments (`GET/POST /api/orders*`, `/payments*`) | Yes | Yes | No | **Anti-IDOR:** Cashiers only see/pay own orders (`404` anti-enumeration) |
-| Kitchen Queue Advance (`PATCH /api/kitchen/tickets/:id/advance`) | Yes | No | Yes | Cashiers have read-only queue visibility |
-| Daily/Monthly Reports & `.xlsx` Exports (`/api/reports/*`) | Yes | No | No | Strictly owner-only financial reporting |
-| Reset Demo Dataset (`POST /api/demo/reset`) | Yes | No | No | Preserves seeded users & active sessions |
+| Capability / Endpoint Group | `owner` | `warehouse` | `cashier` | `kitchen` | Ownership / Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Inventory & Movements (Read) | Yes | Yes | Yes | Yes | Operational stock & available servings |
+| Warehouse Stock Receiving (`POST /api/inventory/receipts`) | Yes | Yes | No | No | Restricted to Owner & Warehouse Staff (`RCV`) |
+| Warehouse → Operations Transfer (`POST /api/inventory/transfers`) | Yes | Yes | No | Yes | Attributed to `Barista` or `Kitchen` (`TRF`) |
+| Shifts (`GET/POST /api/shifts*`) | Yes | No | Yes | No | **Anti-IDOR:** Cashiers can only close their own shift (`403`) |
+| POS Checkout & Payments (`GET/POST /api/orders*`, `/payments*`) | Yes | No | Yes | No | **Anti-IDOR:** Cashiers only see/pay own orders (`404` anti-enumeration) |
+| Kitchen Queue Advance (`PATCH /api/kitchen/tickets/:id/advance`) | Yes | No | No | Yes | Cashiers have read-only queue visibility |
+| Daily/Monthly Reports & `.xlsx` Exports (`/api/reports/*`) | Yes | No | No | No | Strictly owner-only financial reporting |
+| Reset Demo Dataset (`POST /api/demo/reset`) | Yes | No | No | No | Preserves seeded users & active sessions |
 
 ---
 
 ## Demo Accounts
 
-Four demo accounts are idempotently seeded for immediate local testing (also available as one-click buttons on the Login screen):
+Five demo accounts across **4 roles** (`owner`, `warehouse`, `cashier`, `kitchen`) are idempotently seeded for immediate local testing (also available as one-click buttons on the Login screen):
 
 | Username | Password | Role | Display Name | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `owner` | `caflow-owner` | `owner` | Rina (Owner) | Full access: Reports, Excel export, Warehouse, POS, Kitchen, Demo Reset |
+| `gudang` | `caflow-gudang` | `warehouse` | Dimas (Staf Gudang) | Warehouse stock receiving (`RCV`) & warehouse-to-operations transfers (`TRF`) |
 | `kasir1` | `caflow-kasir` | `cashier` | Budi (Kasir 1) | Primary cashier for shifts, checkout & simulated payments |
 | `kasir2` | `caflow-kasir` | `cashier` | Sari (Kasir 2) | Second cashier to test/verify Anti-IDOR across shifts & orders |
 | `kitchen` | `caflow-kitchen` | `kitchen` | Dina (Barista & Kitchen) | Kitchen ticket progression & warehouse-to-operations transfers |
@@ -106,7 +107,7 @@ caflow-atas-kota/
 │   │   ├── connection.ts           # node:sqlite connection & BEGIN IMMEDIATE helper
 │   │   ├── migrate.ts              # Versioned SQL migration runner
 │   │   ├── migrations/             # 001–004 schema (inventory, movements, POS, users/sessions/ownership)
-│   │   └── seed.ts                 # Idempotent demo seed (65 menus, 27 ingredients, 4 demo users)
+│   │   └── seed.ts                 # Idempotent demo seed (65 menus, 27 ingredients, 5 demo users)
 │   ├── middleware/                 # authMiddleware (requireAuth/requireRole), securityMiddleware (headers/rate limit)
 │   ├── routes/                     # Modular routers: auth, system, inventory, shift, cashier, kitchen, report
 │   ├── services/                   # Transactional business logic + Excel export + authService
@@ -129,7 +130,7 @@ npm.cmd ci
 # 2. Apply SQLite migrations (001–004)
 npm.cmd run db:migrate
 
-# 3. Seed simulated catalog (65 menus, 27 ingredients) and 4 demo accounts
+# 3. Seed simulated catalog (65 menus, 27 ingredients) and 5 demo accounts across 4 roles
 npm.cmd run db:seed
 
 # 4. Run development mode (API on localhost:3001 + Vite UI on localhost:5173)

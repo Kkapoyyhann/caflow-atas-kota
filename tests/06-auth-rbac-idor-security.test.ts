@@ -181,7 +181,39 @@ test('HTTP security: auth cookies, RBAC, anti-IDOR, anti-spoofing, headers, vali
     });
     assert.equal(ownerClose.status, 200);
 
-    // 6. Strict query, cookie & body validation rejects malformed values cleanly (never 500)
+    // 6. Warehouse role (gudang) CAN receive & transfer stock, but CANNOT access shifts, POS, kitchen, or reports
+    const gudang = await createAuthenticatedClient(srv.baseUrl, 'gudang', 'caflow-gudang');
+    const gudangMe = (await (await gudang.fetch('/api/auth/me')).json()) as {
+      user: { username: string; role: string };
+    };
+    assert.equal(gudangMe.user.role, 'warehouse');
+
+    const gudangReceipt = await gudang.postJson('/api/inventory/receipts', {
+      ingredientId: beans.id,
+      quantity: 200,
+      unit: 'g',
+      recordedBy: 'SPOOFED',
+      requestId: 'sec-gudang-rcv-1',
+    });
+    assert.equal(gudangReceipt.status, 201);
+
+    const gudangTransfer = await gudang.postJson('/api/inventory/transfers', {
+      ingredientId: beans.id,
+      quantity: 100,
+      unit: 'g',
+      receivingSection: 'Barista',
+      recordedBy: 'SPOOFED',
+      requestId: 'sec-gudang-trf-1',
+    });
+    assert.equal(gudangTransfer.status, 201);
+
+    assert.equal((await gudang.fetch('/api/shifts')).status, 403);
+    assert.equal((await gudang.fetch('/api/orders/pending')).status, 403);
+    assert.equal((await gudang.fetch('/api/kitchen/tickets')).status, 403);
+    assert.equal((await gudang.fetch('/api/reports/daily')).status, 403);
+    assert.equal((await gudang.postJson('/api/demo/reset')).status, 403);
+
+    // 7. Strict query, cookie & body validation rejects malformed values cleanly (never 500)
     assert.equal((await owner.fetch('/api/inventory/movements?limit=abc')).status, 400);
     assert.equal((await owner.fetch('/api/inventory/movements?ingredientId=-5')).status, 400);
     assert.equal((await owner.fetch('/api/reports/daily?date=../../etc/passwd')).status, 400);

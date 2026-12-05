@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AppError } from '../utils/errors.js';
 import { getNowUtcIso } from '../utils/time.js';
 
-export type UserRole = 'owner' | 'cashier' | 'kitchen';
+export type UserRole = 'owner' | 'cashier' | 'kitchen' | 'warehouse';
 
 export interface AuthenticatedUser {
   id: number;
@@ -48,6 +48,12 @@ export const DEMO_USERS: ReadonlyArray<DemoUserSeed> = [
     password: 'caflow-kitchen',
     displayName: 'Dina (Barista & Kitchen)',
     role: 'kitchen',
+  },
+  {
+    username: 'gudang',
+    password: 'caflow-gudang',
+    displayName: 'Dimas (Staf Gudang)',
+    role: 'warehouse',
   },
 ];
 

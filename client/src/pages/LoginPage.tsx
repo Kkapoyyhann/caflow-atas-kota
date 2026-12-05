@@ -48,6 +48,14 @@ const DEMO_ACCOUNTS: DemoAccountOption[] = [
     roleLabel: 'Kitchen',
     accessSummary: 'Antrean tiket dapur & transfer stok gudang ke operasional',
   },
+  {
+    username: 'gudang',
+    password: 'caflow-gudang',
+    displayName: 'Dimas (Staf Gudang)',
+    role: 'warehouse',
+    roleLabel: 'Staf Gudang',
+    accessSummary: 'Penerimaan stok supplier (RCV) & transfer gudang ke operasional (TRF)',
+  },
 ];
 
 export function LoginPage({ onLoginSuccess }: LoginPageProps) {

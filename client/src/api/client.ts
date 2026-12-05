@@ -21,7 +21,7 @@ export class ApiClientError extends Error {
 export type BaseUnit = 'g' | 'ml' | 'pcs';
 export type ReceivingSection = 'Barista' | 'Kitchen';
 export type PaymentMethod = 'cash' | 'transfer' | 'qris';
-export type UserRole = 'owner' | 'cashier' | 'kitchen';
+export type UserRole = 'owner' | 'cashier' | 'kitchen' | 'warehouse';
 
 export interface AuthUser {
   id: number;

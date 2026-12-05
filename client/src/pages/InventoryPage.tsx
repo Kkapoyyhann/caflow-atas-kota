@@ -80,8 +80,9 @@ function generateRequestId(): string {
 }
 
 export function InventoryPage({ currentUser, onInventoryChanged }: InventoryPageProps) {
-  const canReceiveWarehouse = currentUser.role === 'owner';
-  const canTransferStock = currentUser.role === 'owner' || currentUser.role === 'kitchen';
+  const canReceiveWarehouse = currentUser.role === 'owner' || currentUser.role === 'warehouse';
+  const canTransferStock =
+    currentUser.role === 'owner' || currentUser.role === 'kitchen' || currentUser.role === 'warehouse';
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [loading, setLoading] = useState(true);
