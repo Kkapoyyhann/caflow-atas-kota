@@ -6,9 +6,9 @@
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)
 
-**Caflow** is a fullstack TypeScript web application built for **Atas Kota Coffee & Space** (Patemon, Gunungpati, Semarang) as a university software engineering portfolio project. It unifies **warehouse stock receiving**, **bar/kitchen operational inventory**, **POS checkout & simulated payments**, **kitchen ticket queues**, **cashier shift reconciliation**, and **WIB (`Asia/Jakarta`) daily/monthly Excel reporting** into a single auditable transactional flow.
+**Caflow** is a fullstack TypeScript web application built for **Atas Kota Coffee & Space** (Patemon, Gunungpati, Semarang — field study & interview on **14 November 2026**) as a university software engineering portfolio project. It unifies **warehouse stock receiving**, **bar/kitchen operational inventory**, **POS checkout & simulated payments**, **kitchen ticket queues**, **cashier shift reconciliation**, and **WIB (`Asia/Jakarta`) daily/monthly Excel reporting** into a single auditable transactional flow.
 
-> **Simulated Dataset Notice:** All menu catalogs (**65 menu items**), ingredient definitions (**27 ingredients**), recipes, stock balances, staff demo accounts, and simulated payment transactions are synthetic demonstration data — no real confidential business records are stored in this repository.
+> **Simulated Dataset Notice:** All menu catalogs (**64 Atas Kota GoFood menu items + 1 demo fixture = 65 menus**), ingredient definitions (**27 ingredients**), recipes, stock balances, staff demo accounts, and simulated payment transactions are synthetic demonstration data — no real confidential business records are stored in this repository.
 
 ---
 
@@ -182,6 +182,12 @@ Test suite coverage in `tests/`:
 
 ## Credits & Attribution
 
-Originally developed as a university software engineering group project for **Atas Kota Coffee & Space**, and subsequently extended with `HttpOnly` session authentication, RBAC, anti-IDOR ownership checks, modular domain routing, and automated security tests for portfolio demonstration.
+Originally developed as a **Sistem Informasi Manajemen** group project (*Program Studi Teknik Informatika, Universitas Negeri Semarang — UNNES 2026*) for **Atas Kota Coffee & Space**:
+- Muh. Daffa Shidqi Aufa (`2404130016`)
+- Muhammad Farhan (`2404130135`)
+- Shofwan Rafiuchrahman (`2404130138`)
+- Ricky Alfatah R. (`2404130170`)
+
+Subsequently extended with `HttpOnly` session authentication, RBAC, anti-IDOR ownership checks, modular domain routing, and automated security tests for portfolio demonstration.
 
 All Rights Reserved — shared for educational and portfolio review purposes.
