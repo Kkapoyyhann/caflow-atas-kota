@@ -119,7 +119,10 @@ export function ReportPage() {
           <div className="ledger-cell">
             <div className="ledger-label">Transaksi Lunas</div>
             <div className="ledger-value">{report?.summary.paidTransactionCount ?? 0}</div>
-            <div className="ledger-sub">Tanggal {selectedDate} WIB</div>
+            <div className="ledger-sub">
+              Tanggal {selectedDate} WIB &middot;{' '}
+              {report?.summary.cancelledOrFailedOrderCount ?? 0} batal/gagal
+            </div>
           </div>
           <div className="ledger-cell">
             <div className="ledger-label">Total Item Terjual</div>

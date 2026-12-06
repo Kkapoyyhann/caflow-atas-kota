@@ -33,6 +33,7 @@ export interface DailyReportView {
   metricsNotice: string;
   summary: {
     paidTransactionCount: number;
+    cancelledOrFailedOrderCount: number;
     totalItemsSold: number;
     grossSalesIdr: number;
     cashSalesIdr: number;
@@ -109,6 +110,7 @@ export interface MonthlyReportView {
   summary: {
     activeDaysWithSales: number;
     paidTransactionCount: number;
+    cancelledOrFailedOrderCount: number;
     totalItemsSold: number;
     grossSalesIdr: number;
     cashSalesIdr: number;
@@ -159,8 +161,20 @@ function querySalesSummary(db: DatabaseSync, startUtc: string, endUtc: string) {
     )
     .get(startUtc, endUtc) as { totalItemsSold: number };
 
+  const voidRow = db
+    .prepare(
+      `
+      SELECT COUNT(*) AS cancelledOrFailedOrderCount
+      FROM orders o
+      WHERE o.status IN ('failed', 'expired', 'cancelled')
+        AND o.created_at >= ? AND o.created_at < ?
+      `,
+    )
+    .get(startUtc, endUtc) as { cancelledOrFailedOrderCount: number };
+
   return {
     paidTransactionCount: row.paidTransactionCount ?? 0,
+    cancelledOrFailedOrderCount: voidRow.cancelledOrFailedOrderCount ?? 0,
     totalItemsSold: itemRow.totalItemsSold ?? 0,
     grossSalesIdr: row.grossSalesIdr ?? 0,
     cashSalesIdr: row.cashSalesIdr ?? 0,

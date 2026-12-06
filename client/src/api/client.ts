@@ -203,6 +203,7 @@ export interface DailyReport {
   metricsNotice: string;
   summary: {
     paidTransactionCount: number;
+    cancelledOrFailedOrderCount: number;
     totalItemsSold: number;
     grossSalesIdr: number;
     cashSalesIdr: number;

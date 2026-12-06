@@ -170,11 +170,35 @@ test('HTTP security: auth cookies, RBAC, anti-IDOR, anti-spoofing, headers, vali
     assert.equal(idorClose.status, 403);
     assert.equal(idorClose.data.code, 'SHIFT_OWNERSHIP_DENIED');
 
-    // kasir1 completes own payment, then owner CAN override-close kasir1's shift
+    // kasir1 completes own payment, tests one cancelled/failed order (void transparency),
+    // then owner CAN override-close kasir1's shift
     const confirmOwn = await kasir1.postJson(`/api/payments/${order.id}/confirm`, {
       method: 'qris',
     });
     assert.equal(confirmOwn.status, 200);
+
+    const voidCheckout = await kasir1.postJson('/api/orders/checkout', {
+      shiftId: shift.id,
+      items: [{ menuItemId: americano.id, quantity: 1 }],
+    });
+    assert.equal(voidCheckout.status, 201);
+    const voidOrder = voidCheckout.data.order as { id: number };
+    const voidFail = await kasir1.postJson(`/api/payments/${voidOrder.id}/fail`, {
+      reason: 'cancelled',
+    });
+    assert.equal(voidFail.status, 200);
+
+    const shiftsWithVoid = (await (await owner.fetch('/api/shifts')).json()) as {
+      activeShift: { summary: { paidOrderCount: number; cancelledOrFailedOrderCount: number } };
+    };
+    assert.equal(shiftsWithVoid.activeShift.summary.paidOrderCount, 1);
+    assert.equal(shiftsWithVoid.activeShift.summary.cancelledOrFailedOrderCount, 1);
+
+    const dailyWithVoid = (await (await owner.fetch('/api/reports/daily')).json()) as {
+      summary: { paidTransactionCount: number; cancelledOrFailedOrderCount: number };
+    };
+    assert.equal(dailyWithVoid.summary.paidTransactionCount, 1);
+    assert.equal(dailyWithVoid.summary.cancelledOrFailedOrderCount, 1);
 
     const ownerClose = await owner.postJson(`/api/shifts/${shift.id}/close`, {
       actualCashIdr: 100000,

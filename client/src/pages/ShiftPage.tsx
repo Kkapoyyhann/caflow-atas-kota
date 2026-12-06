@@ -191,7 +191,10 @@ export function ShiftPage({ currentUser, onShiftChanged, onNavigate }: ShiftPage
                 <div className="ledger-cell">
                   <div className="ledger-label">Transaksi Lunas</div>
                   <div className="ledger-value">{activeShift.summary.paidOrderCount}</div>
-                  <div className="ledger-sub">{activeShift.summary.totalItemsSold} item terjual</div>
+                  <div className="ledger-sub">
+                    {activeShift.summary.totalItemsSold} item terjual &middot;{' '}
+                    {activeShift.summary.cancelledOrFailedOrderCount} batal/gagal
+                  </div>
                 </div>
                 <div className="ledger-cell">
                   <div className="ledger-label">Penjualan Kotor</div>

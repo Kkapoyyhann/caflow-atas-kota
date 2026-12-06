@@ -31,9 +31,10 @@ Caflow was designed and hardened around real-world backend and fullstack enginee
   - Every `/api/*` endpoint (except `/api/health` and `/api/auth/login`) enforces `requireAuth` and `requireRole(...)` on the server — never relying solely on frontend UI hiding.
   - **Object-Level Ownership (Anti-IDOR):** `shifts` and `orders` store `opened_by_user_id` / `created_by_user_id`. A cashier (`kasir2`) attempting to close another cashier's (`kasir1`) shift is rejected with `403 SHIFT_OWNERSHIP_DENIED`, and attempting to read or pay another cashier's order returns `404 ORDER_NOT_FOUND` (anti-enumeration).
   - **Anti-Spoofing:** Actor names (`openedBy`, `closedBy`, `cashierAlias`, `recordedBy`, `actedBy`) are derived exclusively from the authenticated server session, ignoring spoofed request body fields.
-- **Atomic Concurrency & Idempotency:**
+- **Atomic Concurrency, Idempotency & Void Transparency:**
   - Stock transfers, checkouts, and payment confirmations execute inside SQLite `BEGIN IMMEDIATE` transactions with `CHECK (quantity >= 0)` constraints and `requestId` idempotency keys.
   - Two concurrent checkouts racing for the final available serving are guaranteed to produce exactly one `201 Created` and one `409 Conflict` without negative stock.
+  - Cancelled, failed, or expired orders immediately release reserved stock back to operations with `Rp0` gross sales, while still surfacing `cancelledOrFailedOrderCount` in both Shift summaries and Owner daily/monthly reports for audit transparency.
 - **Security Hardening & Clean Code:**
   - Baseline security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `x-powered-by` disabled), sliding-window IP login rate limiter (`429 Too Many Requests`), strict positive-integer & `YYYY-MM-DD` date validation, modular domain routers (`server/routes/*`), and batched SQL hydration in `kitchenService.ts` (eliminating N+1 queries).
 
