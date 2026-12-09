@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import type { DbClient } from './db/connection.js';
-import { securityHeadersMiddleware, type LoginRateLimiterOptions } from './middleware/securityMiddleware.js';
+import {
+  sameOriginMutationMiddleware,
+  securityHeadersMiddleware,
+  type LoginRateLimiterOptions,
+} from './middleware/securityMiddleware.js';
 import { createApiRouter } from './routes/index.js';
 import { isAppError } from './utils/errors.js';
 
@@ -18,6 +22,7 @@ export function createApp(db: DbClient, options: CreateAppOptions = {}) {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(securityHeadersMiddleware());
+  app.use('/api', sameOriginMutationMiddleware());
   app.use(express.json({ limit: '1mb' }));
 
   app.use('/api', createApiRouter(db, { loginRateLimit: options.loginRateLimit }));

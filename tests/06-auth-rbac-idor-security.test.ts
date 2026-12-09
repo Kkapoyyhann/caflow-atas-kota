@@ -59,6 +59,19 @@ test('HTTP security: auth cookies, RBAC, anti-IDOR, anti-spoofing, headers, vali
     assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(healthRes.headers.get('x-frame-options'), 'DENY');
     assert.equal(healthRes.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(healthRes.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+    assert.equal(healthRes.headers.get('cache-control'), 'no-store');
+
+    // Cross-origin mutating request must be blocked by CSRF Origin check (403)
+    const csrfRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+      body: JSON.stringify({ username: 'owner', password: 'caflow-owner' }),
+    });
+    assert.equal(csrfRes.status, 403);
 
     // 2. Unauthenticated requests to protected routes return 401
     const unauthInv = await fetch(`${srv.baseUrl}/api/inventory`);

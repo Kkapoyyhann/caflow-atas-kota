@@ -179,7 +179,7 @@ Test suite coverage in `tests/`:
 - `03-cashier-payment-kitchen.test.ts` — Atomic checkout reservations, pending-payment shift close blocking, idempotent payment confirmation, failed payment reservation release, kitchen status transitions, and permanent shift close snapshots.
 - `04-reports-and-excel.test.ts` — WIB date bucketing across midnight boundaries (`00:05 WIB`), separation of transfers vs. recipe usage, and `.xlsx` cell verification via `exceljs`.
 - `05-e2e-concurrency-and-restart.test.ts` — Full authenticated HTTP workflow, parallel checkout race for the last available portion (`201` vs. `409`), and session + data persistence across server restart.
-- `06-auth-rbac-idor-security.test.ts` — `scrypt` password hashing, `HttpOnly; SameSite=Lax` cookies, session expiry & instant logout revocation, RBAC (`403`), Anti-IDOR across `kasir1` & `kasir2` (`403` shift close, `404` anti-enumeration order access/payment), anti-spoofing actor names, security headers, strict query/date validation (`400`), and login rate limiting (`429`).
+- `06-auth-rbac-idor-security.test.ts` — `scrypt` password hashing, `HttpOnly; SameSite=Lax` cookies, session expiry & instant logout revocation, 4-role RBAC (`owner`, `warehouse`, `cashier`, `kitchen`), Anti-IDOR across `kasir1` & `kasir2` (`403` shift close, `404` anti-enumeration order access/payment), void/cancelled order transparency, anti-spoofing actor names, strict security headers (CSP, HSTS, `Cache-Control: no-store`), same-origin CSRF guard (`403`), strict query/date validation (`400`), and login rate limiting (`429`).
 
 ---
 
@@ -187,18 +187,12 @@ Test suite coverage in `tests/`:
 
 - **Simulated Payments:** Cash, Transfer, and QRIS flows are simulated for operational/inventory verification and are not connected to a live payment gateway or EDC terminal.
 - **Financial Metrics:** Reports track gross sales (omzet) and recipe ingredient consumption; COGS/HPP, purchase cost, operating expenses, taxes, and net profit are outside the current scope.
-- **Deployment Model:** Optimized for single-node local execution with SQLite (`127.0.0.1`).
+- **Deployment Model:** Supports both single-node local execution (`file:data/caflow.sqlite` on `127.0.0.1`) and serverless cloud deployment on **Vercel + Turso** (`@libsql/client`).
 
 ---
 
 ## Credits & Attribution
 
-Originally developed as a **Sistem Informasi Manajemen** group project (*Program Studi Teknik Informatika, Universitas Negeri Semarang — UNNES 2026*) for **Atas Kota Coffee & Space**:
-- Muh. Daffa Shidqi Aufa (`2404130016`)
-- Muhammad Farhan (`2404130135`)
-- Shofwan Rafiuchrahman (`2404130138`)
-- Ricky Alfatah R. (`2404130170`)
-
-Subsequently extended with `HttpOnly` session authentication, RBAC, anti-IDOR ownership checks, modular domain routing, and automated security tests for portfolio demonstration.
+Developed for **Atas Kota Coffee & Space** (Patemon, Gunungpati, Semarang) as a **Sistem Informasi Manajemen** group project (*Teknik Informatika, Universitas Negeri Semarang — UNNES 2026*) and hardened with `HttpOnly` session auth, 4-role RBAC, anti-IDOR ownership checks, CSRF/CSP security headers, void transparency, and Vercel + Turso cloud support.
 
 All Rights Reserved — shared for educational and portfolio review purposes.
