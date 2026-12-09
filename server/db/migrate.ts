@@ -1,46 +1,35 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase, runImmediateTransaction } from './connection.js';
+import { openDatabase, runImmediateTransaction, type DbClient } from './connection.js';
+import { BUNDLED_MIGRATIONS } from './migrations/index.js';
 
-export function getMigrationsDir(): string {
-  return path.resolve(import.meta.dirname, 'migrations');
-}
-
-export function runMigrations(db: DatabaseSync, migrationsDir = getMigrationsDir()): string[] {
-  db.exec(`
+export async function runMigrations(db: DbClient): Promise<string[]> {
+  await db.execMultiple(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,
       applied_at TEXT NOT NULL
     );
   `);
 
-  const appliedRows = db
-    .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
-    .all() as Array<{ version: string }>;
+  const appliedRows = await db.all<{ version: string }>(
+    'SELECT version FROM schema_migrations ORDER BY version ASC',
+  );
   const appliedSet = new Set(appliedRows.map((row) => row.version));
-
-  const files = fs
-    .readdirSync(migrationsDir)
-    .filter((file) => file.endsWith('.sql'))
-    .sort();
 
   const newlyApplied: string[] = [];
 
-  for (const file of files) {
-    if (appliedSet.has(file)) {
+  for (const migration of BUNDLED_MIGRATIONS) {
+    if (appliedSet.has(migration.version)) {
       continue;
     }
-    const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-    runImmediateTransaction(db, () => {
-      db.exec(sql);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
-        file,
+    await runImmediateTransaction(db, async (tx) => {
+      await tx.execMultiple(migration.sql);
+      await tx.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        migration.version,
         new Date().toISOString(),
       );
     });
-    newlyApplied.push(file);
+    newlyApplied.push(migration.version);
   }
 
   return newlyApplied;
@@ -50,15 +39,20 @@ const isDirectRun =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirectRun) {
-  const db = openDatabase();
-  try {
-    const applied = runMigrations(db);
-    if (applied.length === 0) {
-      console.log('Semua migrasi sudah diterapkan (tidak ada migrasi baru).');
-    } else {
-      console.log(`Migrasi berhasil diterapkan: ${applied.join(', ')}`);
+  void (async () => {
+    const db = openDatabase();
+    try {
+      const applied = await runMigrations(db);
+      if (applied.length === 0) {
+        console.log('Semua migrasi sudah diterapkan (tidak ada migrasi baru).');
+      } else {
+        console.log(`Migrasi berhasil diterapkan: ${applied.join(', ')}`);
+      }
+    } finally {
+      db.close();
     }
-  } finally {
-    db.close();
-  }
+  })().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }

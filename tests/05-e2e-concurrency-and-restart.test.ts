@@ -6,7 +6,7 @@ import { getTodayWibDate } from '../server/utils/time.js';
 import { createAuthenticatedClient, createTempDb, startTestServer } from './helpers.js';
 
 test('Prompt 6: full HTTP scenario, concurrent last-portion checkout, and restart persistence', async () => {
-  const ctx = createTempDb();
+  const ctx = await createTempDb();
   let srv: Awaited<ReturnType<typeof startTestServer>> | null = null;
   try {
     srv = await startTestServer(ctx.db);

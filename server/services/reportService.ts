@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../db/connection.js';
 import {
   formatUtcToWibDate,
   formatUtcToWibDateTime,
@@ -128,9 +128,15 @@ export interface MonthlyReportView {
   warehouseTransfers: DailyReportView['warehouseTransfers'];
 }
 
-function querySalesSummary(db: DatabaseSync, startUtc: string, endUtc: string) {
-  const row = db
-    .prepare(
+async function querySalesSummary(db: DbExecutor, startUtc: string, endUtc: string) {
+  const [row, itemRow, voidRow] = await Promise.all([
+    db.get<{
+      paidTransactionCount: number;
+      grossSalesIdr: number;
+      cashSalesIdr: number;
+      transferSalesIdr: number;
+      qrisSalesIdr: number;
+    }>(
       `
       SELECT
         COUNT(DISTINCT p.order_id) AS paidTransactionCount,
@@ -141,118 +147,134 @@ function querySalesSummary(db: DatabaseSync, startUtc: string, endUtc: string) {
       FROM payments p
       WHERE p.status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
       `,
-    )
-    .get(startUtc, endUtc) as {
-    paidTransactionCount: number;
-    grossSalesIdr: number;
-    cashSalesIdr: number;
-    transferSalesIdr: number;
-    qrisSalesIdr: number;
-  };
-
-  const itemRow = db
-    .prepare(
+      startUtc,
+      endUtc,
+    ),
+    db.get<{ totalItemsSold: number }>(
       `
       SELECT COALESCE(SUM(oi.quantity), 0) AS totalItemsSold
       FROM order_items oi
       JOIN payments p ON p.order_id = oi.order_id
       WHERE p.status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
       `,
-    )
-    .get(startUtc, endUtc) as { totalItemsSold: number };
-
-  const voidRow = db
-    .prepare(
+      startUtc,
+      endUtc,
+    ),
+    db.get<{ cancelledOrFailedOrderCount: number }>(
       `
       SELECT COUNT(*) AS cancelledOrFailedOrderCount
       FROM orders o
       WHERE o.status IN ('failed', 'expired', 'cancelled')
         AND o.created_at >= ? AND o.created_at < ?
       `,
-    )
-    .get(startUtc, endUtc) as { cancelledOrFailedOrderCount: number };
+      startUtc,
+      endUtc,
+    ),
+  ]);
 
   return {
-    paidTransactionCount: row.paidTransactionCount ?? 0,
-    cancelledOrFailedOrderCount: voidRow.cancelledOrFailedOrderCount ?? 0,
-    totalItemsSold: itemRow.totalItemsSold ?? 0,
-    grossSalesIdr: row.grossSalesIdr ?? 0,
-    cashSalesIdr: row.cashSalesIdr ?? 0,
-    transferSalesIdr: row.transferSalesIdr ?? 0,
-    qrisSalesIdr: row.qrisSalesIdr ?? 0,
+    paidTransactionCount: row?.paidTransactionCount ?? 0,
+    cancelledOrFailedOrderCount: voidRow?.cancelledOrFailedOrderCount ?? 0,
+    totalItemsSold: itemRow?.totalItemsSold ?? 0,
+    grossSalesIdr: row?.grossSalesIdr ?? 0,
+    cashSalesIdr: row?.cashSalesIdr ?? 0,
+    transferSalesIdr: row?.transferSalesIdr ?? 0,
+    qrisSalesIdr: row?.qrisSalesIdr ?? 0,
   };
 }
 
-function queryItemsSoldByMenu(db: DatabaseSync, startUtc: string, endUtc: string) {
-  return db
-    .prepare(
-      `
-      SELECT
-        oi.menu_code AS menuCode,
-        oi.menu_name AS menuName,
-        SUM(oi.quantity) AS quantitySold,
-        SUM(oi.subtotal_idr) AS grossSalesIdr
-      FROM order_items oi
-      JOIN payments p ON p.order_id = oi.order_id
-      WHERE p.status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
-      GROUP BY oi.menu_code, oi.menu_name
-      ORDER BY grossSalesIdr DESC, oi.menu_code ASC
-      `,
-    )
-    .all(startUtc, endUtc) as DailyReportView['itemsSoldByMenu'];
+async function queryItemsSoldByMenu(db: DbExecutor, startUtc: string, endUtc: string) {
+  return db.all<DailyReportView['itemsSoldByMenu'][number]>(
+    `
+    SELECT
+      oi.menu_code AS menuCode,
+      oi.menu_name AS menuName,
+      SUM(oi.quantity) AS quantitySold,
+      SUM(oi.subtotal_idr) AS grossSalesIdr
+    FROM order_items oi
+    JOIN payments p ON p.order_id = oi.order_id
+    WHERE p.status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
+    GROUP BY oi.menu_code, oi.menu_name
+    ORDER BY grossSalesIdr DESC, oi.menu_code ASC
+    `,
+    startUtc,
+    endUtc,
+  );
 }
 
 /**
  * Strictly counts movement_type = 'sale_usage' so warehouse transfers never inflate recipe usage.
  */
-function querySalesRecipeUsage(db: DatabaseSync, startUtc: string, endUtc: string) {
-  return db
-    .prepare(
-      `
-      SELECT
-        i.code AS ingredientCode,
-        i.name AS ingredientName,
-        i.base_unit AS baseUnit,
-        SUM(ABS(m.delta_quantity)) AS usedQuantityBase
-      FROM stock_movements m
-      JOIN ingredients i ON i.id = m.ingredient_id
-      WHERE m.movement_type = 'sale_usage' AND m.created_at >= ? AND m.created_at < ?
-      GROUP BY i.id, i.code, i.name, i.base_unit
-      ORDER BY usedQuantityBase DESC, i.code ASC
-      `,
-    )
-    .all(startUtc, endUtc) as DailyReportView['recipeUsage'];
+async function querySalesRecipeUsage(db: DbExecutor, startUtc: string, endUtc: string) {
+  return db.all<DailyReportView['recipeUsage'][number]>(
+    `
+    SELECT
+      i.code AS ingredientCode,
+      i.name AS ingredientName,
+      i.base_unit AS baseUnit,
+      SUM(ABS(m.delta_quantity)) AS usedQuantityBase
+    FROM stock_movements m
+    JOIN ingredients i ON i.id = m.ingredient_id
+    WHERE m.movement_type = 'sale_usage' AND m.created_at >= ? AND m.created_at < ?
+    GROUP BY i.id, i.code, i.name, i.base_unit
+    ORDER BY usedQuantityBase DESC, i.code ASC
+    `,
+    startUtc,
+    endUtc,
+  );
 }
 
-function queryWarehouseTransfers(db: DatabaseSync, startUtc: string, endUtc: string) {
-  return db
-    .prepare(
-      `
-      SELECT
-        i.code AS ingredientCode,
-        i.name AS ingredientName,
-        i.base_unit AS baseUnit,
-        SUM(m.delta_quantity) AS transferredQuantityBase,
-        COUNT(*) AS transferCount
-      FROM stock_movements m
-      JOIN ingredients i ON i.id = m.ingredient_id
-      WHERE m.movement_type = 'transfer_in' AND m.created_at >= ? AND m.created_at < ?
-      GROUP BY i.id, i.code, i.name, i.base_unit
-      ORDER BY transferredQuantityBase DESC, i.code ASC
-      `,
-    )
-    .all(startUtc, endUtc) as DailyReportView['warehouseTransfers'];
+async function queryWarehouseTransfers(db: DbExecutor, startUtc: string, endUtc: string) {
+  return db.all<DailyReportView['warehouseTransfers'][number]>(
+    `
+    SELECT
+      i.code AS ingredientCode,
+      i.name AS ingredientName,
+      i.base_unit AS baseUnit,
+      SUM(m.delta_quantity) AS transferredQuantityBase,
+      COUNT(*) AS transferCount
+    FROM stock_movements m
+    JOIN ingredients i ON i.id = m.ingredient_id
+    WHERE m.movement_type = 'transfer_in' AND m.created_at >= ? AND m.created_at < ?
+    GROUP BY i.id, i.code, i.name, i.base_unit
+    ORDER BY transferredQuantityBase DESC, i.code ASC
+    `,
+    startUtc,
+    endUtc,
+  );
 }
 
-export function getDailyReport(db: DatabaseSync, wibDate = getTodayWibDate()): DailyReportView {
+export async function getDailyReport(
+  db: DbExecutor,
+  wibDate = getTodayWibDate(),
+): Promise<DailyReportView> {
   const { startUtc, endUtc } = getWibDateRangeUtc(wibDate);
-  const summary = querySalesSummary(db, startUtc, endUtc);
-  const itemsSoldByMenu = queryItemsSoldByMenu(db, startUtc, endUtc);
-  const recipeUsage = querySalesRecipeUsage(db, startUtc, endUtc);
-  const warehouseTransfers = queryWarehouseTransfers(db, startUtc, endUtc);
-
-  const detailRows = db
-    .prepare(
+  const [
+    summary,
+    itemsSoldByMenu,
+    recipeUsage,
+    warehouseTransfers,
+    detailRows,
+    movementRows,
+    closedShiftRows,
+  ] = await Promise.all([
+    querySalesSummary(db, startUtc, endUtc),
+    queryItemsSoldByMenu(db, startUtc, endUtc),
+    querySalesRecipeUsage(db, startUtc, endUtc),
+    queryWarehouseTransfers(db, startUtc, endUtc),
+    db.all<{
+      receiptNumber: string;
+      paidAtUtc: string;
+      cashierAlias: string;
+      paymentMethod: string;
+      menuCode: string;
+      menuName: string;
+      quantity: number;
+      unitPriceIdr: number;
+      subtotalIdr: number;
+      orderTotalIdr: number;
+      kitchenStatus: string;
+    }>(
       `
       SELECT
         o.receipt_number AS receiptNumber,
@@ -273,29 +295,24 @@ export function getDailyReport(db: DatabaseSync, wibDate = getTodayWibDate()): D
       WHERE p.status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
       ORDER BY p.paid_at ASC, o.id ASC, oi.id ASC
       `,
-    )
-    .all(startUtc, endUtc) as Array<{
-    receiptNumber: string;
-    paidAtUtc: string;
-    cashierAlias: string;
-    paymentMethod: string;
-    menuCode: string;
-    menuName: string;
-    quantity: number;
-    unitPriceIdr: number;
-    subtotalIdr: number;
-    orderTotalIdr: number;
-    kitchenStatus: string;
-  }>;
-
-  const salesDetails = detailRows.map((row) => ({
-    ...row,
-    paidAtWib: formatUtcToWibDateTime(row.paidAtUtc),
-    paymentMethodLabel: PAYMENT_METHOD_LABELS[row.paymentMethod] ?? row.paymentMethod,
-  }));
-
-  const movementRows = db
-    .prepare(
+      startUtc,
+      endUtc,
+    ),
+    db.all<{
+      id: number;
+      referenceCode: string;
+      movementType: string;
+      ingredientCode: string;
+      ingredientName: string;
+      location: 'warehouse' | 'operations';
+      deltaQuantity: number;
+      baseUnit: BaseUnit;
+      balanceAfter: number;
+      recordedBy: string;
+      receivingSection: string | null;
+      notes: string | null;
+      createdAtUtc: string;
+    }>(
       `
       SELECT
         m.id,
@@ -316,31 +333,18 @@ export function getDailyReport(db: DatabaseSync, wibDate = getTodayWibDate()): D
       WHERE m.created_at >= ? AND m.created_at < ?
       ORDER BY m.created_at ASC, m.id ASC
       `,
-    )
-    .all(startUtc, endUtc) as Array<{
-    id: number;
-    referenceCode: string;
-    movementType: string;
-    ingredientCode: string;
-    ingredientName: string;
-    location: 'warehouse' | 'operations';
-    deltaQuantity: number;
-    baseUnit: BaseUnit;
-    balanceAfter: number;
-    recordedBy: string;
-    receivingSection: string | null;
-    notes: string | null;
-    createdAtUtc: string;
-  }>;
-
-  const stockMovements = movementRows.map((row) => ({
-    ...row,
-    movementTypeLabel: MOVEMENT_TYPE_LABELS[row.movementType] ?? row.movementType,
-    createdAtWib: formatUtcToWibDateTime(row.createdAtUtc),
-  }));
-
-  const closedShiftRows = db
-    .prepare(
+      startUtc,
+      endUtc,
+    ),
+    db.all<{
+      shiftCode: string;
+      openedBy: string;
+      openedAtUtc: string;
+      closedBy: string | null;
+      closedAtUtc: string | null;
+      openingCashIdr: number;
+      closingSummaryJson: string;
+    }>(
       `
       SELECT
         shift_code AS shiftCode,
@@ -354,16 +358,22 @@ export function getDailyReport(db: DatabaseSync, wibDate = getTodayWibDate()): D
       WHERE status = 'closed' AND closed_at >= ? AND closed_at < ?
       ORDER BY closed_at ASC
       `,
-    )
-    .all(startUtc, endUtc) as Array<{
-    shiftCode: string;
-    openedBy: string;
-    openedAtUtc: string;
-    closedBy: string | null;
-    closedAtUtc: string | null;
-    openingCashIdr: number;
-    closingSummaryJson: string;
-  }>;
+      startUtc,
+      endUtc,
+    ),
+  ]);
+
+  const salesDetails = detailRows.map((row) => ({
+    ...row,
+    paidAtWib: formatUtcToWibDateTime(row.paidAtUtc),
+    paymentMethodLabel: PAYMENT_METHOD_LABELS[row.paymentMethod] ?? row.paymentMethod,
+  }));
+
+  const stockMovements = movementRows.map((row) => ({
+    ...row,
+    movementTypeLabel: MOVEMENT_TYPE_LABELS[row.movementType] ?? row.movementType,
+    createdAtWib: formatUtcToWibDateTime(row.createdAtUtc),
+  }));
 
   const closedShifts = closedShiftRows.map((row) => ({
     shiftCode: row.shiftCode,
@@ -390,15 +400,22 @@ export function getDailyReport(db: DatabaseSync, wibDate = getTodayWibDate()): D
   };
 }
 
-export function getMonthlyReport(db: DatabaseSync, wibMonth = getCurrentWibMonth()): MonthlyReportView {
+export async function getMonthlyReport(
+  db: DbExecutor,
+  wibMonth = getCurrentWibMonth(),
+): Promise<MonthlyReportView> {
   const { startUtc, endUtc } = getWibMonthRangeUtc(wibMonth);
-  const summary = querySalesSummary(db, startUtc, endUtc);
-  const itemsSoldByMenu = queryItemsSoldByMenu(db, startUtc, endUtc);
-  const recipeUsage = querySalesRecipeUsage(db, startUtc, endUtc);
-  const warehouseTransfers = queryWarehouseTransfers(db, startUtc, endUtc);
-
-  const paidOrders = db
-    .prepare(
+  const [summary, itemsSoldByMenu, recipeUsage, warehouseTransfers, paidOrders] = await Promise.all([
+    querySalesSummary(db, startUtc, endUtc),
+    queryItemsSoldByMenu(db, startUtc, endUtc),
+    querySalesRecipeUsage(db, startUtc, endUtc),
+    queryWarehouseTransfers(db, startUtc, endUtc),
+    db.all<{
+      orderId: number;
+      paidAtUtc: string;
+      amountIdr: number;
+      itemCount: number;
+    }>(
       `
       SELECT
         p.order_id AS orderId,
@@ -409,13 +426,10 @@ export function getMonthlyReport(db: DatabaseSync, wibMonth = getCurrentWibMonth
       WHERE p.status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
       ORDER BY p.paid_at ASC
       `,
-    )
-    .all(startUtc, endUtc) as Array<{
-    orderId: number;
-    paidAtUtc: string;
-    amountIdr: number;
-    itemCount: number;
-  }>;
+      startUtc,
+      endUtc,
+    ),
+  ]);
 
   const byDate = new Map<
     string,

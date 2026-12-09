@@ -1,5 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
-import { runImmediateTransaction } from '../db/connection.js';
+import { runImmediateTransaction, type DbClient, type DbExecutor } from '../db/connection.js';
 import type { UserRole } from './authService.js';
 import { AppError } from '../utils/errors.js';
 import { generateReferenceCode } from '../utils/references.js';
@@ -80,43 +79,23 @@ export interface OrderDetailView {
   kitchenTicket: KitchenTicketView | null;
 }
 
-export function listMenuCatalog(db: DatabaseSync): MenuCatalogItemView[] {
-  const menus = db
-    .prepare(
-      `
-      SELECT id, code, name, category, price_idr AS priceIdr
-      FROM menu_items
-      WHERE is_active = 1
-      ORDER BY id ASC
-      `,
-    )
-    .all() as Array<{ id: number; code: string; name: string; category: string; priceIdr: number }>;
+export async function listMenuCatalog(db: DbExecutor): Promise<MenuCatalogItemView[]> {
+  const menus = await db.all<{
+    id: number;
+    code: string;
+    name: string;
+    category: string;
+    priceIdr: number;
+  }>(
+    `
+    SELECT id, code, name, category, price_idr AS priceIdr
+    FROM menu_items
+    WHERE is_active = 1
+    ORDER BY id ASC
+    `,
+  );
 
-  const recipeRows = db
-    .prepare(
-      `
-      SELECT
-        r.menu_item_id AS menuItemId,
-        r.ingredient_id AS ingredientId,
-        i.code AS ingredientCode,
-        i.name AS ingredientName,
-        i.base_unit AS baseUnit,
-        r.quantity_base AS quantityBase,
-        COALESCE(bo.quantity, 0) - COALESCE(res.reservedQty, 0) AS availableOperationsQuantity
-      FROM recipe_lines r
-      JOIN ingredients i ON i.id = r.ingredient_id
-      LEFT JOIN inventory_balances bo
-        ON bo.ingredient_id = r.ingredient_id AND bo.location = 'operations'
-      LEFT JOIN (
-        SELECT ingredient_id, SUM(quantity_base) AS reservedQty
-        FROM stock_reservations
-        WHERE status = 'active'
-        GROUP BY ingredient_id
-      ) res ON res.ingredient_id = r.ingredient_id
-      ORDER BY r.id ASC
-      `,
-    )
-    .all() as Array<{
+  const recipeRows = await db.all<{
     menuItemId: number;
     ingredientId: number;
     ingredientCode: string;
@@ -124,7 +103,29 @@ export function listMenuCatalog(db: DatabaseSync): MenuCatalogItemView[] {
     baseUnit: BaseUnit;
     quantityBase: number;
     availableOperationsQuantity: number;
-  }>;
+  }>(
+    `
+    SELECT
+      r.menu_item_id AS menuItemId,
+      r.ingredient_id AS ingredientId,
+      i.code AS ingredientCode,
+      i.name AS ingredientName,
+      i.base_unit AS baseUnit,
+      r.quantity_base AS quantityBase,
+      COALESCE(bo.quantity, 0) - COALESCE(res.reservedQty, 0) AS availableOperationsQuantity
+    FROM recipe_lines r
+    JOIN ingredients i ON i.id = r.ingredient_id
+    LEFT JOIN inventory_balances bo
+      ON bo.ingredient_id = r.ingredient_id AND bo.location = 'operations'
+    LEFT JOIN (
+      SELECT ingredient_id, SUM(quantity_base) AS reservedQty
+      FROM stock_reservations
+      WHERE status = 'active'
+      GROUP BY ingredient_id
+    ) res ON res.ingredient_id = r.ingredient_id
+    ORDER BY r.id ASC
+    `,
+  );
 
   const byMenu = new Map<number, MenuCatalogItemView['recipe']>();
   for (const row of recipeRows) {
@@ -158,56 +159,53 @@ export function listMenuCatalog(db: DatabaseSync): MenuCatalogItemView[] {
   });
 }
 
-export function getOrderDetail(
-  db: DatabaseSync,
+export async function getOrderDetail(
+  db: DbExecutor,
   orderId: number,
   actor?: OrderActor,
-): OrderDetailView | null {
-  const orderRow = db
-    .prepare(
-      `
-      SELECT
-        o.id,
-        o.receipt_number AS receiptNumber,
-        o.shift_id AS shiftId,
-        o.cashier_alias AS cashierAlias,
-        o.created_by_user_id AS createdByUserId,
-        o.status,
-        o.total_idr AS totalIdr,
-        o.created_at AS createdAtUtc,
-        o.paid_at AS paidAtUtc,
-        p.id AS paymentId,
-        p.status AS paymentStatus,
-        p.method AS paymentMethod,
-        p.amount_idr AS paymentAmountIdr,
-        p.cash_received_idr AS cashReceivedIdr,
-        p.change_idr AS changeIdr,
-        p.paid_at AS paymentPaidAtUtc
-      FROM orders o
-      JOIN payments p ON p.order_id = o.id
-      WHERE o.id = ?
-      `,
-    )
-    .get(orderId) as
-    | {
-        id: number;
-        receiptNumber: string;
-        shiftId: number;
-        cashierAlias: string;
-        createdByUserId: number | null;
-        status: OrderDetailView['status'];
-        totalIdr: number;
-        createdAtUtc: string;
-        paidAtUtc: string | null;
-        paymentId: number;
-        paymentStatus: OrderDetailView['payment']['status'];
-        paymentMethod: PaymentMethod | null;
-        paymentAmountIdr: number;
-        cashReceivedIdr: number | null;
-        changeIdr: number | null;
-        paymentPaidAtUtc: string | null;
-      }
-    | undefined;
+): Promise<OrderDetailView | null> {
+  const orderRow = await db.get<{
+    id: number;
+    receiptNumber: string;
+    shiftId: number;
+    cashierAlias: string;
+    createdByUserId: number | null;
+    status: OrderDetailView['status'];
+    totalIdr: number;
+    createdAtUtc: string;
+    paidAtUtc: string | null;
+    paymentId: number;
+    paymentStatus: OrderDetailView['payment']['status'];
+    paymentMethod: PaymentMethod | null;
+    paymentAmountIdr: number;
+    cashReceivedIdr: number | null;
+    changeIdr: number | null;
+    paymentPaidAtUtc: string | null;
+  }>(
+    `
+    SELECT
+      o.id,
+      o.receipt_number AS receiptNumber,
+      o.shift_id AS shiftId,
+      o.cashier_alias AS cashierAlias,
+      o.created_by_user_id AS createdByUserId,
+      o.status,
+      o.total_idr AS totalIdr,
+      o.created_at AS createdAtUtc,
+      o.paid_at AS paidAtUtc,
+      p.id AS paymentId,
+      p.status AS paymentStatus,
+      p.method AS paymentMethod,
+      p.amount_idr AS paymentAmountIdr,
+      p.cash_received_idr AS cashReceivedIdr,
+      p.change_idr AS changeIdr,
+      p.paid_at AS paymentPaidAtUtc
+    FROM orders o
+    JOIN payments p ON p.order_id = o.id
+    WHERE o.id = ?
+    `,
+    orderId,
+  );
 
   if (!orderRow) {
     return null;
@@ -218,44 +216,42 @@ export function getOrderDetail(
     return null;
   }
 
-  const items = db
-    .prepare(
-      `
-      SELECT
-        id,
-        menu_item_id AS menuItemId,
-        menu_code AS menuCode,
-        menu_name AS menuName,
-        unit_price_idr AS unitPriceIdr,
-        quantity,
-        subtotal_idr AS subtotalIdr,
-        notes
-      FROM order_items
-      WHERE order_id = ?
-      ORDER BY id ASC
-      `,
-    )
-    .all(orderId) as unknown as OrderItemView[];
+  const items = await db.all<OrderItemView>(
+    `
+    SELECT
+      id,
+      menu_item_id AS menuItemId,
+      menu_code AS menuCode,
+      menu_name AS menuName,
+      unit_price_idr AS unitPriceIdr,
+      quantity,
+      subtotal_idr AS subtotalIdr,
+      notes
+    FROM order_items
+    WHERE order_id = ?
+    ORDER BY id ASC
+    `,
+    orderId,
+  );
 
-  const reservations = db
-    .prepare(
-      `
-      SELECT
-        sr.ingredient_id AS ingredientId,
-        i.code AS ingredientCode,
-        i.name AS ingredientName,
-        i.base_unit AS baseUnit,
-        sr.quantity_base AS quantityBase,
-        sr.status
-      FROM stock_reservations sr
-      JOIN ingredients i ON i.id = sr.ingredient_id
-      WHERE sr.order_id = ?
-      ORDER BY sr.id ASC
-      `,
-    )
-    .all(orderId) as unknown as OrderReservationView[];
+  const reservations = await db.all<OrderReservationView>(
+    `
+    SELECT
+      sr.ingredient_id AS ingredientId,
+      i.code AS ingredientCode,
+      i.name AS ingredientName,
+      i.base_unit AS baseUnit,
+      sr.quantity_base AS quantityBase,
+      sr.status
+    FROM stock_reservations sr
+    JOIN ingredients i ON i.id = sr.ingredient_id
+    WHERE sr.order_id = ?
+    ORDER BY sr.id ASC
+    `,
+    orderId,
+  );
 
-  const kitchenTicket = getKitchenTicketByOrderId(db, orderId);
+  const kitchenTicket = await getKitchenTicketByOrderId(db, orderId);
 
   return {
     id: orderRow.id,
@@ -286,11 +282,11 @@ export function getOrderDetail(
   };
 }
 
-export function listPendingOrders(
-  db: DatabaseSync,
+export async function listPendingOrders(
+  db: DbExecutor,
   shiftId?: number,
   actor?: OrderActor,
-): OrderDetailView[] {
+): Promise<OrderDetailView[]> {
   const conditions = ["status = 'pending_payment'"];
   const params: Array<number> = [];
 
@@ -303,17 +299,17 @@ export function listPendingOrders(
     params.push(actor.userId);
   }
 
-  const rows = db
-    .prepare(`SELECT id FROM orders WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC, id DESC`)
-    .all(...params) as Array<{ id: number }>;
+  const rows = await db.all<{ id: number }>(
+    `SELECT id FROM orders WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC, id DESC`,
+    ...params,
+  );
 
-  return rows
-    .map((row) => getOrderDetail(db, row.id, actor))
-    .filter((order): order is OrderDetailView => order !== null);
+  const details = await Promise.all(rows.map((row) => getOrderDetail(db, row.id, actor)));
+  return details.filter((order): order is OrderDetailView => order !== null);
 }
 
-export function checkoutOrder(
-  db: DatabaseSync,
+export async function checkoutOrder(
+  db: DbClient,
   input: {
     shiftId?: number;
     cashierAlias: unknown;
@@ -322,7 +318,7 @@ export function checkoutOrder(
     actorRole?: UserRole;
   },
   nowUtc = getNowUtcIso(),
-): OrderDetailView {
+): Promise<OrderDetailView> {
   const fieldErrors: Record<string, string> = {};
   const cashierAlias = typeof input.cashierAlias === 'string' ? input.cashierAlias.trim() : '';
   if (cashierAlias.length < 2) {
@@ -357,16 +353,15 @@ export function checkoutOrder(
     return { menuItemId, quantity, notes };
   });
 
-  return runImmediateTransaction(db, () => {
+  return runImmediateTransaction(db, async (tx) => {
     const shift = input.shiftId
-      ? (db.prepare('SELECT id, status, opened_by_user_id FROM shifts WHERE id = ?').get(input.shiftId) as
-          | { id: number; status: string; opened_by_user_id: number | null }
-          | undefined)
-      : (db
-          .prepare("SELECT id, status, opened_by_user_id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1")
-          .get() as
-          | { id: number; status: string; opened_by_user_id: number | null }
-          | undefined);
+      ? await tx.get<{ id: number; status: string; opened_by_user_id: number | null }>(
+          'SELECT id, status, opened_by_user_id FROM shifts WHERE id = ?',
+          input.shiftId,
+        )
+      : await tx.get<{ id: number; status: string; opened_by_user_id: number | null }>(
+          "SELECT id, status, opened_by_user_id FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1",
+        );
 
     if (!shift || shift.status !== 'open') {
       throw new AppError(
@@ -388,23 +383,6 @@ export function checkoutOrder(
         'SHIFT_OWNERSHIP_DENIED',
       );
     }
-
-    const selectMenu = db.prepare(
-      'SELECT id, code, name, price_idr AS priceIdr, is_active AS isActive FROM menu_items WHERE id = ?',
-    );
-    const selectRecipe = db.prepare(
-      `
-      SELECT
-        r.ingredient_id AS ingredientId,
-        i.code AS ingredientCode,
-        i.name AS ingredientName,
-        i.base_unit AS baseUnit,
-        r.quantity_base AS quantityBase
-      FROM recipe_lines r
-      JOIN ingredients i ON i.id = r.ingredient_id
-      WHERE r.menu_item_id = ?
-      `,
-    );
 
     const preparedItems: Array<{
       menuItemId: number;
@@ -434,9 +412,16 @@ export function checkoutOrder(
     let totalIdr = 0;
 
     for (const item of normalizedItems) {
-      const menu = selectMenu.get(item.menuItemId) as
-        | { id: number; code: string; name: string; priceIdr: number; isActive: number }
-        | undefined;
+      const menu = await tx.get<{
+        id: number;
+        code: string;
+        name: string;
+        priceIdr: number;
+        isActive: number;
+      }>(
+        'SELECT id, code, name, price_idr AS priceIdr, is_active AS isActive FROM menu_items WHERE id = ?',
+        item.menuItemId,
+      );
       if (!menu || menu.isActive !== 1) {
         throw new AppError(404, 'Salah satu menu yang dipilih tidak tersedia.', 'MENU_NOT_FOUND');
       }
@@ -453,13 +438,26 @@ export function checkoutOrder(
         notes: item.notes,
       });
 
-      const lines = selectRecipe.all(menu.id) as Array<{
+      const lines = await tx.all<{
         ingredientId: number;
         ingredientCode: string;
         ingredientName: string;
         baseUnit: BaseUnit;
         quantityBase: number;
-      }>;
+      }>(
+        `
+        SELECT
+          r.ingredient_id AS ingredientId,
+          i.code AS ingredientCode,
+          i.name AS ingredientName,
+          i.base_unit AS baseUnit,
+          r.quantity_base AS quantityBase
+        FROM recipe_lines r
+        JOIN ingredients i ON i.id = r.ingredient_id
+        WHERE r.menu_item_id = ?
+        `,
+        menu.id,
+      );
 
       for (const line of lines) {
         const totalQty = line.quantityBase * item.quantity;
@@ -486,16 +484,15 @@ export function checkoutOrder(
       }
     }
 
-    const selectOpBalance = db.prepare(
-      "SELECT quantity FROM inventory_balances WHERE ingredient_id = ? AND location = 'operations'",
-    );
-    const selectActiveReserved = db.prepare(
-      "SELECT COALESCE(SUM(quantity_base), 0) AS reservedQty FROM stock_reservations WHERE ingredient_id = ? AND status = 'active'",
-    );
-
     for (const [ingredientId, reqInfo] of requiredByIngredient.entries()) {
-      const opRow = selectOpBalance.get(ingredientId) as { quantity: number } | undefined;
-      const resRow = selectActiveReserved.get(ingredientId) as { reservedQty: number };
+      const opRow = await tx.get<{ quantity: number }>(
+        "SELECT quantity FROM inventory_balances WHERE ingredient_id = ? AND location = 'operations'",
+        ingredientId,
+      );
+      const resRow = await tx.get<{ reservedQty: number }>(
+        "SELECT COALESCE(SUM(quantity_base), 0) AS reservedQty FROM stock_reservations WHERE ingredient_id = ? AND status = 'active'",
+        ingredientId,
+      );
       const operationsQty = opRow?.quantity ?? 0;
       const reservedQty = resRow?.reservedQty ?? 0;
       const availableQty = operationsQty - reservedQty;
@@ -509,26 +506,28 @@ export function checkoutOrder(
       }
     }
 
-    const receiptNumber = generateReferenceCode(db, 'orders', 'receipt_number', 'ORD', nowUtc);
-    const orderRes = db
-      .prepare(
-        `
-        INSERT INTO orders (receipt_number, shift_id, cashier_alias, created_by_user_id, status, total_idr, created_at)
-        VALUES (?, ?, ?, ?, 'pending_payment', ?, ?)
-        `,
-      )
-      .run(receiptNumber, shift.id, cashierAlias, input.createdByUserId ?? null, totalIdr, nowUtc);
-    const orderId = Number(orderRes.lastInsertRowid);
-
-    const insertOrderItem = db.prepare(
+    const receiptNumber = await generateReferenceCode(tx, 'orders', 'receipt_number', 'ORD', nowUtc);
+    const orderRes = await tx.run(
       `
-      INSERT INTO order_items (
-        order_id, menu_item_id, menu_code, menu_name, unit_price_idr, quantity, subtotal_idr, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO orders (receipt_number, shift_id, cashier_alias, created_by_user_id, status, total_idr, created_at)
+      VALUES (?, ?, ?, ?, 'pending_payment', ?, ?)
       `,
+      receiptNumber,
+      shift.id,
+      cashierAlias,
+      input.createdByUserId ?? null,
+      totalIdr,
+      nowUtc,
     );
+    const orderId = orderRes.lastInsertRowid;
+
     for (const item of preparedItems) {
-      insertOrderItem.run(
+      await tx.run(
+        `
+        INSERT INTO order_items (
+          order_id, menu_item_id, menu_code, menu_name, unit_price_idr, quantity, subtotal_idr, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `,
         orderId,
         item.menuItemId,
         item.menuCode,
@@ -540,16 +539,14 @@ export function checkoutOrder(
       );
     }
 
-    const insertSnapshot = db.prepare(
-      `
-      INSERT INTO order_recipe_snapshots (
-        order_id, menu_item_id, ingredient_id, ingredient_code, ingredient_name,
-        base_unit, quantity_per_unit, total_quantity_base
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-    );
     for (const snap of recipeSnapshots) {
-      insertSnapshot.run(
+      await tx.run(
+        `
+        INSERT INTO order_recipe_snapshots (
+          order_id, menu_item_id, ingredient_id, ingredient_code, ingredient_name,
+          base_unit, quantity_per_unit, total_quantity_base
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `,
         orderId,
         snap.menuItemId,
         snap.ingredientId,
@@ -561,34 +558,41 @@ export function checkoutOrder(
       );
     }
 
-    const insertReservation = db.prepare(
-      `
-      INSERT INTO stock_reservations (order_id, ingredient_id, quantity_base, status, created_at)
-      VALUES (?, ?, ?, 'active', ?)
-      `,
-    );
     for (const [ingredientId, reqInfo] of requiredByIngredient.entries()) {
-      insertReservation.run(orderId, ingredientId, reqInfo.requiredQty, nowUtc);
+      await tx.run(
+        `
+        INSERT INTO stock_reservations (order_id, ingredient_id, quantity_base, status, created_at)
+        VALUES (?, ?, ?, 'active', ?)
+        `,
+        orderId,
+        ingredientId,
+        reqInfo.requiredQty,
+        nowUtc,
+      );
     }
 
-    db.prepare(
+    await tx.run(
       `
       INSERT INTO payments (order_id, shift_id, status, amount_idr, is_simulated, created_at)
       VALUES (?, ?, 'pending', ?, 1, ?)
       `,
-    ).run(orderId, shift.id, totalIdr, nowUtc);
+      orderId,
+      shift.id,
+      totalIdr,
+      nowUtc,
+    );
 
-    return getOrderDetail(db, orderId)!;
+    return (await getOrderDetail(tx, orderId))!;
   });
 }
 
-export function confirmSimulatedPayment(
-  db: DatabaseSync,
+export async function confirmSimulatedPayment(
+  db: DbClient,
   orderId: number,
   input: { method: unknown; cashReceivedIdr?: unknown },
   nowUtc = getNowUtcIso(),
   actor?: OrderActor,
-): { order: OrderDetailView; idempotentReplay: boolean } {
+): Promise<{ order: OrderDetailView; idempotentReplay: boolean }> {
   const method = input.method;
   if (method !== 'cash' && method !== 'transfer' && method !== 'qris') {
     throw new AppError(
@@ -599,21 +603,18 @@ export function confirmSimulatedPayment(
     );
   }
 
-  return runImmediateTransaction(db, () => {
-    const orderRow = db
-      .prepare(
-        'SELECT id, receipt_number, cashier_alias, created_by_user_id, status, total_idr FROM orders WHERE id = ?',
-      )
-      .get(orderId) as
-      | {
-          id: number;
-          receipt_number: string;
-          cashier_alias: string;
-          created_by_user_id: number | null;
-          status: string;
-          total_idr: number;
-        }
-      | undefined;
+  return runImmediateTransaction(db, async (tx) => {
+    const orderRow = await tx.get<{
+      id: number;
+      receipt_number: string;
+      cashier_alias: string;
+      created_by_user_id: number | null;
+      status: string;
+      total_idr: number;
+    }>(
+      'SELECT id, receipt_number, cashier_alias, created_by_user_id, status, total_idr FROM orders WHERE id = ?',
+      orderId,
+    );
 
     if (!orderRow || (actor?.role === 'cashier' && orderRow.created_by_user_id !== actor.userId)) {
       throw new AppError(404, 'Pesanan tidak ditemukan.', 'ORDER_NOT_FOUND');
@@ -621,7 +622,7 @@ export function confirmSimulatedPayment(
 
     if (orderRow.status === 'paid') {
       return {
-        order: getOrderDetail(db, orderId)!,
+        order: (await getOrderDetail(tx, orderId))!,
         idempotentReplay: true,
       };
     }
@@ -662,54 +663,49 @@ export function confirmSimulatedPayment(
       changeIdr = parsedCash - orderRow.total_idr;
     }
 
-    db.prepare(
+    await tx.run(
       `
       UPDATE payments
       SET status = 'paid', method = ?, cash_received_idr = ?, change_idr = ?, paid_at = ?, resolved_at = ?
       WHERE order_id = ?
       `,
-    ).run(method, cashReceivedIdr, changeIdr, nowUtc, nowUtc, orderId);
+      method,
+      cashReceivedIdr,
+      changeIdr,
+      nowUtc,
+      nowUtc,
+      orderId,
+    );
 
-    db.prepare(
+    await tx.run(
       `
       UPDATE orders
       SET status = 'paid', paid_at = ?
       WHERE id = ?
       `,
-    ).run(nowUtc, orderId);
+      nowUtc,
+      orderId,
+    );
 
-    const activeReservations = db
-      .prepare(
-        `
-        SELECT id, ingredient_id AS ingredientId, quantity_base AS quantityBase
-        FROM stock_reservations
-        WHERE order_id = ? AND status = 'active'
-        ORDER BY id ASC
-        `,
-      )
-      .all(orderId) as Array<{ id: number; ingredientId: number; quantityBase: number }>;
-
-    const selectOpBalance = db.prepare(
-      "SELECT quantity FROM inventory_balances WHERE ingredient_id = ? AND location = 'operations'",
-    );
-    const updateOpBalance = db.prepare(
-      "UPDATE inventory_balances SET quantity = ?, updated_at = ? WHERE ingredient_id = ? AND location = 'operations'",
-    );
-    const consumeReservation = db.prepare(
-      "UPDATE stock_reservations SET status = 'consumed', resolved_at = ? WHERE id = ?",
-    );
-    const insertUsageMovement = db.prepare(
+    const activeReservations = await tx.all<{
+      id: number;
+      ingredientId: number;
+      quantityBase: number;
+    }>(
       `
-      INSERT INTO stock_movements (
-        reference_code, movement_type, ingredient_id, location,
-        delta_quantity, balance_after, recorded_by, receiving_section,
-        notes, request_id, order_id, created_at
-      ) VALUES (?, 'sale_usage', ?, 'operations', ?, ?, ?, NULL, ?, NULL, ?, ?)
+      SELECT id, ingredient_id AS ingredientId, quantity_base AS quantityBase
+      FROM stock_reservations
+      WHERE order_id = ? AND status = 'active'
+      ORDER BY id ASC
       `,
+      orderId,
     );
 
     for (const res of activeReservations) {
-      const bal = selectOpBalance.get(res.ingredientId) as { quantity: number } | undefined;
+      const bal = await tx.get<{ quantity: number }>(
+        "SELECT quantity FROM inventory_balances WHERE ingredient_id = ? AND location = 'operations'",
+        res.ingredientId,
+      );
       const currentOp = bal?.quantity ?? 0;
       const newOp = currentOp - res.quantityBase;
       if (newOp < 0) {
@@ -719,9 +715,25 @@ export function confirmSimulatedPayment(
           'STOCK_CONSISTENCY_ERROR',
         );
       }
-      updateOpBalance.run(newOp, nowUtc, res.ingredientId);
-      consumeReservation.run(nowUtc, res.id);
-      insertUsageMovement.run(
+      await tx.run(
+        "UPDATE inventory_balances SET quantity = ?, updated_at = ? WHERE ingredient_id = ? AND location = 'operations'",
+        newOp,
+        nowUtc,
+        res.ingredientId,
+      );
+      await tx.run(
+        "UPDATE stock_reservations SET status = 'consumed', resolved_at = ? WHERE id = ?",
+        nowUtc,
+        res.id,
+      );
+      await tx.run(
+        `
+        INSERT INTO stock_movements (
+          reference_code, movement_type, ingredient_id, location,
+          delta_quantity, balance_after, recorded_by, receiving_section,
+          notes, request_id, order_id, created_at
+        ) VALUES (?, 'sale_usage', ?, 'operations', ?, ?, ?, NULL, ?, NULL, ?, ?)
+        `,
         orderRow.receipt_number,
         res.ingredientId,
         -res.quantityBase,
@@ -733,28 +745,32 @@ export function confirmSimulatedPayment(
       );
     }
 
-    const ticketNumber = generateReferenceCode(db, 'kitchen_tickets', 'ticket_number', 'KTC', nowUtc);
-    db.prepare(
+    const ticketNumber = await generateReferenceCode(tx, 'kitchen_tickets', 'ticket_number', 'KTC', nowUtc);
+    await tx.run(
       `
       INSERT INTO kitchen_tickets (ticket_number, order_id, status, created_at, waiting_at)
       VALUES (?, ?, 'waiting', ?, ?)
       `,
-    ).run(ticketNumber, orderId, nowUtc, nowUtc);
+      ticketNumber,
+      orderId,
+      nowUtc,
+      nowUtc,
+    );
 
     return {
-      order: getOrderDetail(db, orderId)!,
+      order: (await getOrderDetail(tx, orderId))!,
       idempotentReplay: false,
     };
   });
 }
 
-export function cancelOrFailPayment(
-  db: DatabaseSync,
+export async function cancelOrFailPayment(
+  db: DbClient,
   orderId: number,
   input: { reason: unknown },
   nowUtc = getNowUtcIso(),
   actor?: OrderActor,
-): { order: OrderDetailView; idempotentReplay: boolean } {
+): Promise<{ order: OrderDetailView; idempotentReplay: boolean }> {
   const reason = input.reason;
   if (reason !== 'failed' && reason !== 'expired' && reason !== 'cancelled') {
     throw new AppError(
@@ -764,12 +780,13 @@ export function cancelOrFailPayment(
     );
   }
 
-  return runImmediateTransaction(db, () => {
-    const orderRow = db
-      .prepare('SELECT id, receipt_number, created_by_user_id, status FROM orders WHERE id = ?')
-      .get(orderId) as
-      | { id: number; receipt_number: string; created_by_user_id: number | null; status: string }
-      | undefined;
+  return runImmediateTransaction(db, async (tx) => {
+    const orderRow = await tx.get<{
+      id: number;
+      receipt_number: string;
+      created_by_user_id: number | null;
+      status: string;
+    }>('SELECT id, receipt_number, created_by_user_id, status FROM orders WHERE id = ?', orderId);
 
     if (!orderRow || (actor?.role === 'cashier' && orderRow.created_by_user_id !== actor.userId)) {
       throw new AppError(404, 'Pesanan tidak ditemukan.', 'ORDER_NOT_FOUND');
@@ -785,27 +802,21 @@ export function cancelOrFailPayment(
 
     if (orderRow.status !== 'pending_payment') {
       return {
-        order: getOrderDetail(db, orderId)!,
+        order: (await getOrderDetail(tx, orderId))!,
         idempotentReplay: true,
       };
     }
 
-    db.prepare('UPDATE orders SET status = ?, cancelled_at = ? WHERE id = ?').run(
-      reason,
-      nowUtc,
-      orderId,
-    );
-    db.prepare('UPDATE payments SET status = ?, resolved_at = ? WHERE order_id = ?').run(
-      reason,
-      nowUtc,
-      orderId,
-    );
-    db.prepare(
+    await tx.run('UPDATE orders SET status = ?, cancelled_at = ? WHERE id = ?', reason, nowUtc, orderId);
+    await tx.run('UPDATE payments SET status = ?, resolved_at = ? WHERE order_id = ?', reason, nowUtc, orderId);
+    await tx.run(
       "UPDATE stock_reservations SET status = 'released', resolved_at = ? WHERE order_id = ? AND status = 'active'",
-    ).run(nowUtc, orderId);
+      nowUtc,
+      orderId,
+    );
 
     return {
-      order: getOrderDetail(db, orderId)!,
+      order: (await getOrderDetail(tx, orderId))!,
       idempotentReplay: false,
     };
   });

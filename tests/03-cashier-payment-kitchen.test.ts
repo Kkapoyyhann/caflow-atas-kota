@@ -13,14 +13,14 @@ import { advanceKitchenTicket, listKitchenTickets } from '../server/services/kit
 import { AppError } from '../server/utils/errors.js';
 import { createTempDb } from './helpers.js';
 
-test('Prompt 3: cashier reservation, simulated payment idempotency, kitchen transitions, and failed payment release', () => {
-  const ctx = createTempDb();
+test('Prompt 3: cashier reservation, simulated payment idempotency, kitchen transitions, and failed payment release', async () => {
+  const ctx = await createTempDb();
   try {
-    const beans = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
-    const americano = listMenuCatalog(ctx.db).find((m) => m.code === 'MNU-AMERICANO-01')!;
+    const beans = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
+    const americano = (await listMenuCatalog(ctx.db)).find((m) => m.code === 'MNU-AMERICANO-01')!;
 
     // Transfer 1 kg of beans to Barista -> 1,000 g warehouse / 1,000 g operations
-    transferWarehouseToOperations(ctx.db, {
+    await transferWarehouseToOperations(ctx.db, {
       ingredientId: beans.id,
       quantity: 1,
       unit: 'kg',
@@ -30,33 +30,33 @@ test('Prompt 3: cashier reservation, simulated payment idempotency, kitchen tran
     });
 
     // Open shift
-    const shift = openShift(ctx.db, { openedBy: 'Kasir - Nadia', openingCashIdr: 200000 });
+    const shift = await openShift(ctx.db, { openedBy: 'Kasir - Nadia', openingCashIdr: 200000 });
 
     // Checkout 2 Demo Americanos
-    const order = checkoutOrder(ctx.db, {
+    const order = await checkoutOrder(ctx.db, {
       shiftId: shift.id,
       cashierAlias: 'Kasir - Nadia',
       items: [{ menuItemId: americano.id, quantity: 2, notes: 'Less ice' }],
     });
     assert.equal(order.totalIdr, 30000);
     assert.equal(order.status, 'pending_payment');
-    assert.equal(listPendingOrders(ctx.db, shift.id).length, 1);
+    assert.equal((await listPendingOrders(ctx.db, shift.id)).length, 1);
 
     // Before payment: 36 g reserved, 964 g available, 1,000 g on hand in operations
-    const beansPending = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
+    const beansPending = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
     assert.equal(beansPending.reservedQuantity, 36);
     assert.equal(beansPending.availableOperationsQuantity, 964);
     assert.equal(beansPending.operationsQuantity, 1000);
     assert.equal(beansPending.warehouseQuantity, 1000);
 
     // Cannot close shift while payment is pending
-    assert.throws(
+    await assert.rejects(
       () => closeShift(ctx.db, shift.id, { closedBy: 'Kasir - Nadia' }),
       (err: unknown) => err instanceof AppError && err.code === 'PENDING_PAYMENTS_EXIST',
     );
 
     // Insufficient cash rejected
-    assert.throws(
+    await assert.rejects(
       () =>
         confirmSimulatedPayment(ctx.db, order.id, {
           method: 'cash',
@@ -66,7 +66,7 @@ test('Prompt 3: cashier reservation, simulated payment idempotency, kitchen tran
     );
 
     // Confirm simulated cash payment (Rp50,000 -> Rp20,000 change)
-    const paid = confirmSimulatedPayment(ctx.db, order.id, {
+    const paid = await confirmSimulatedPayment(ctx.db, order.id, {
       method: 'cash',
       cashReceivedIdr: 50000,
     });
@@ -77,67 +77,67 @@ test('Prompt 3: cashier reservation, simulated payment idempotency, kitchen tran
     assert.equal(paid.order.kitchenTicket.status, 'waiting');
 
     // After payment: 0 g reserved, 964 g on hand in operations, 1,000 g warehouse, 1 ticket
-    const beansPaid = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
+    const beansPaid = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
     assert.equal(beansPaid.reservedQuantity, 0);
     assert.equal(beansPaid.operationsQuantity, 964);
     assert.equal(beansPaid.availableOperationsQuantity, 964);
     assert.equal(beansPaid.warehouseQuantity, 1000);
-    assert.equal(listKitchenTickets(ctx.db).length, 1);
+    assert.equal((await listKitchenTickets(ctx.db)).length, 1);
 
     // Repeat payment confirmation -> idempotent, zero extra usage or tickets
-    const paidReplay = confirmSimulatedPayment(ctx.db, order.id, {
+    const paidReplay = await confirmSimulatedPayment(ctx.db, order.id, {
       method: 'cash',
       cashReceivedIdr: 50000,
     });
     assert.equal(paidReplay.idempotentReplay, true);
-    assert.equal(listKitchenTickets(ctx.db).length, 1);
+    assert.equal((await listKitchenTickets(ctx.db)).length, 1);
     assert.equal(
-      listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!.operationsQuantity,
+      (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!.operationsQuantity,
       964,
     );
 
     // Advance kitchen ticket strictly Menunggu -> Diproses -> Siap -> Selesai
     const ticketId = paid.order.kitchenTicket.id;
-    assert.throws(
+    await assert.rejects(
       () => advanceKitchenTicket(ctx.db, ticketId, { actedBy: 'Barista - Raka', targetStatus: 'ready' }),
       (err: unknown) => err instanceof AppError && err.code === 'INVALID_STATUS_TRANSITION',
     );
 
-    const t1 = advanceKitchenTicket(ctx.db, ticketId, { actedBy: 'Barista - Raka' });
+    const t1 = await advanceKitchenTicket(ctx.db, ticketId, { actedBy: 'Barista - Raka' });
     assert.equal(t1.status, 'preparing');
     assert.equal(t1.transitions.preparingBy, 'Barista - Raka');
 
-    const t2 = advanceKitchenTicket(ctx.db, ticketId, { actedBy: 'Barista - Raka' });
+    const t2 = await advanceKitchenTicket(ctx.db, ticketId, { actedBy: 'Barista - Raka' });
     assert.equal(t2.status, 'ready');
     assert.equal(t2.transitions.readyBy, 'Barista - Raka');
 
-    const t3 = advanceKitchenTicket(ctx.db, ticketId, { actedBy: 'Kasir - Nadia' });
+    const t3 = await advanceKitchenTicket(ctx.db, ticketId, { actedBy: 'Kasir - Nadia' });
     assert.equal(t3.status, 'completed');
     assert.equal(t3.transitions.completedBy, 'Kasir - Nadia');
 
     // Stock remains completely untouched by kitchen updates
-    const beansAfterKitchen = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
+    const beansAfterKitchen = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
     assert.equal(beansAfterKitchen.operationsQuantity, 964);
     assert.equal(beansAfterKitchen.warehouseQuantity, 1000);
 
     // Failed payment releases reservation and creates zero revenue & zero tickets
-    const failedOrder = checkoutOrder(ctx.db, {
+    const failedOrder = await checkoutOrder(ctx.db, {
       shiftId: shift.id,
       cashierAlias: 'Kasir - Nadia',
       items: [{ menuItemId: americano.id, quantity: 1 }],
     });
-    assert.equal(listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!.reservedQuantity, 18);
+    assert.equal((await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!.reservedQuantity, 18);
 
-    const released = cancelOrFailPayment(ctx.db, failedOrder.id, { reason: 'failed' });
+    const released = await cancelOrFailPayment(ctx.db, failedOrder.id, { reason: 'failed' });
     assert.equal(released.order.status, 'failed');
-    const beansAfterRelease = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
+    const beansAfterRelease = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
     assert.equal(beansAfterRelease.reservedQuantity, 0);
     assert.equal(beansAfterRelease.availableOperationsQuantity, 964);
     assert.equal(beansAfterRelease.operationsQuantity, 964);
-    assert.equal(listKitchenTickets(ctx.db).length, 1);
+    assert.equal((await listKitchenTickets(ctx.db)).length, 1);
 
     // Close shift and verify stored closing summary snapshot
-    const closedShift = closeShift(ctx.db, shift.id, {
+    const closedShift = await closeShift(ctx.db, shift.id, {
       closedBy: 'Kasir - Nadia',
       actualCashIdr: 230000,
       notes: 'Tutup shift demo',
@@ -149,7 +149,7 @@ test('Prompt 3: cashier reservation, simulated payment idempotency, kitchen tran
     assert.equal(closedShift.summary.expectedCashIdr, 230000);
     assert.equal(closedShift.summary.cashDifferenceIdr, 0);
 
-    const reopenedView = getShiftById(ctx.db, shift.id)!;
+    const reopenedView = (await getShiftById(ctx.db, shift.id))!;
     assert.deepEqual(reopenedView.summary, closedShift.summary);
   } finally {
     ctx.cleanup();

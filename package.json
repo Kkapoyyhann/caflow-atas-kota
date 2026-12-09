@@ -5,7 +5,7 @@
   "description": "Fullstack TypeScript cafe operations, atomic inventory tracking, POS, RBAC/anti-IDOR security, and WIB reporting platform for Atas Kota Coffee & Space.",
   "type": "module",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "concurrently -n API,WEB -c green,cyan \"npm run dev:server\" \"npm run dev:client\"",
@@ -24,6 +24,7 @@
     "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@libsql/client": "^0.18.0",
     "exceljs": "^4.4.0",
     "express": "^4.21.2",
     "react": "^19.0.0",

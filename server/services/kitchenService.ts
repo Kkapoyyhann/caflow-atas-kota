@@ -1,5 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
-import { runImmediateTransaction } from '../db/connection.js';
+import { runImmediateTransaction, type DbClient, type DbExecutor } from '../db/connection.js';
 import { AppError } from '../utils/errors.js';
 import { formatUtcToWibDateTime, getNowUtcIso } from '../utils/time.js';
 
@@ -94,17 +93,16 @@ function buildTicketView(row: RawTicketRow, items: TicketItemRow[]): KitchenTick
   };
 }
 
-function hydrateTicket(db: DatabaseSync, row: RawTicketRow): KitchenTicketView {
-  const items = db
-    .prepare(
-      `
-      SELECT menu_name AS menuName, quantity, notes
-      FROM order_items
-      WHERE order_id = ?
-      ORDER BY id ASC
-      `,
-    )
-    .all(row.orderId) as TicketItemRow[];
+async function hydrateTicket(db: DbExecutor, row: RawTicketRow): Promise<KitchenTicketView> {
+  const items = await db.all<TicketItemRow>(
+    `
+    SELECT menu_name AS menuName, quantity, notes
+    FROM order_items
+    WHERE order_id = ?
+    ORDER BY id ASC
+    `,
+    row.orderId,
+  );
 
   return buildTicketView(row, items);
 }
@@ -129,45 +127,42 @@ const TICKET_SELECT_SQL = `
   JOIN orders o ON o.id = kt.order_id
 `;
 
-export function getKitchenTicketById(db: DatabaseSync, ticketId: number): KitchenTicketView | null {
-  const row = db.prepare(`${TICKET_SELECT_SQL} WHERE kt.id = ?`).get(ticketId) as
-    | RawTicketRow
-    | undefined;
+export async function getKitchenTicketById(
+  db: DbExecutor,
+  ticketId: number,
+): Promise<KitchenTicketView | null> {
+  const row = await db.get<RawTicketRow>(`${TICKET_SELECT_SQL} WHERE kt.id = ?`, ticketId);
   return row ? hydrateTicket(db, row) : null;
 }
 
-export function getKitchenTicketByOrderId(
-  db: DatabaseSync,
+export async function getKitchenTicketByOrderId(
+  db: DbExecutor,
   orderId: number,
-): KitchenTicketView | null {
-  const row = db.prepare(`${TICKET_SELECT_SQL} WHERE kt.order_id = ?`).get(orderId) as
-    | RawTicketRow
-    | undefined;
+): Promise<KitchenTicketView | null> {
+  const row = await db.get<RawTicketRow>(`${TICKET_SELECT_SQL} WHERE kt.order_id = ?`, orderId);
   return row ? hydrateTicket(db, row) : null;
 }
 
-export function listKitchenTickets(
-  db: DatabaseSync,
+export async function listKitchenTickets(
+  db: DbExecutor,
   options: { includeCompleted?: boolean } = {},
-): KitchenTicketView[] {
+): Promise<KitchenTicketView[]> {
   const includeCompleted = options.includeCompleted ?? true;
   const whereClause = includeCompleted ? '' : "WHERE kt.status != 'completed'";
-  const rows = db
-    .prepare(
-      `
-      ${TICKET_SELECT_SQL}
-      ${whereClause}
-      ORDER BY
-        CASE kt.status
-          WHEN 'waiting' THEN 1
-          WHEN 'preparing' THEN 2
-          WHEN 'ready' THEN 3
-          ELSE 4
-        END ASC,
-        kt.created_at ASC
-      `,
-    )
-    .all() as unknown as RawTicketRow[];
+  const rows = await db.all<RawTicketRow>(
+    `
+    ${TICKET_SELECT_SQL}
+    ${whereClause}
+    ORDER BY
+      CASE kt.status
+        WHEN 'waiting' THEN 1
+        WHEN 'preparing' THEN 2
+        WHEN 'ready' THEN 3
+        ELSE 4
+      END ASC,
+      kt.created_at ASC
+    `,
+  );
 
   if (rows.length === 0) {
     return [];
@@ -176,16 +171,20 @@ export function listKitchenTickets(
   // Batch-load all order_items in a single query to avoid N+1 per ticket.
   const orderIds = rows.map((row) => row.orderId);
   const placeholders = orderIds.map(() => '?').join(', ');
-  const itemRows = db
-    .prepare(
-      `
-      SELECT order_id AS orderId, menu_name AS menuName, quantity, notes
-      FROM order_items
-      WHERE order_id IN (${placeholders})
-      ORDER BY id ASC
-      `,
-    )
-    .all(...orderIds) as Array<{ orderId: number; menuName: string; quantity: number; notes: string | null }>;
+  const itemRows = await db.all<{
+    orderId: number;
+    menuName: string;
+    quantity: number;
+    notes: string | null;
+  }>(
+    `
+    SELECT order_id AS orderId, menu_name AS menuName, quantity, notes
+    FROM order_items
+    WHERE order_id IN (${placeholders})
+    ORDER BY id ASC
+    `,
+    ...orderIds,
+  );
 
   const itemsByOrder = new Map<number, TicketItemRow[]>();
   for (const item of itemRows) {
@@ -201,12 +200,12 @@ export function listKitchenTickets(
  * Advances a kitchen ticket strictly along Menunggu -> Diproses -> Siap -> Selesai.
  * Never mutates stock balances or movements.
  */
-export function advanceKitchenTicket(
-  db: DatabaseSync,
+export async function advanceKitchenTicket(
+  db: DbClient,
   ticketId: number,
   input: { actedBy: unknown; targetStatus?: unknown },
   nowUtc = getNowUtcIso(),
-): KitchenTicketView {
+): Promise<KitchenTicketView> {
   const actedBy = typeof input.actedBy === 'string' ? input.actedBy.trim() : '';
   if (actedBy.length < 2) {
     throw new AppError(
@@ -217,10 +216,11 @@ export function advanceKitchenTicket(
     );
   }
 
-  return runImmediateTransaction(db, () => {
-    const existing = db
-      .prepare('SELECT id, status FROM kitchen_tickets WHERE id = ?')
-      .get(ticketId) as { id: number; status: KitchenTicketStatus } | undefined;
+  return runImmediateTransaction(db, async (tx) => {
+    const existing = await tx.get<{ id: number; status: KitchenTicketStatus }>(
+      'SELECT id, status FROM kitchen_tickets WHERE id = ?',
+      ticketId,
+    );
 
     if (!existing) {
       throw new AppError(404, 'Tiket dapur tidak ditemukan.', 'TICKET_NOT_FOUND');
@@ -244,19 +244,28 @@ export function advanceKitchenTicket(
     }
 
     if (nextStatus === 'preparing') {
-      db.prepare(
+      await tx.run(
         "UPDATE kitchen_tickets SET status = 'preparing', preparing_at = ?, preparing_by = ? WHERE id = ?",
-      ).run(nowUtc, actedBy, ticketId);
+        nowUtc,
+        actedBy,
+        ticketId,
+      );
     } else if (nextStatus === 'ready') {
-      db.prepare(
+      await tx.run(
         "UPDATE kitchen_tickets SET status = 'ready', ready_at = ?, ready_by = ? WHERE id = ?",
-      ).run(nowUtc, actedBy, ticketId);
+        nowUtc,
+        actedBy,
+        ticketId,
+      );
     } else if (nextStatus === 'completed') {
-      db.prepare(
+      await tx.run(
         "UPDATE kitchen_tickets SET status = 'completed', completed_at = ?, completed_by = ? WHERE id = ?",
-      ).run(nowUtc, actedBy, ticketId);
+        nowUtc,
+        actedBy,
+        ticketId,
+      );
     }
 
-    return getKitchenTicketById(db, ticketId)!;
+    return (await getKitchenTicketById(tx, ticketId))!;
   });
 }

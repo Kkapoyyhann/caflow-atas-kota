@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase, runImmediateTransaction } from './connection.js';
+import { openDatabase, runImmediateTransaction, type DbClient } from './connection.js';
 import { runMigrations } from './migrate.js';
 import { seedDemoUsers } from '../services/authService.js';
 
@@ -819,71 +818,97 @@ export const DEMO_MENUS: DemoMenuSeed[] = [
  * Idempotent demo seed. Uses INSERT OR IGNORE so re-running never doubles
  * or overwrites existing balances.
  */
-export function seedDemoData(db: DatabaseSync): {
+export async function seedDemoData(db: DbClient): Promise<{
   ingredientsSeeded: number;
   menusSeeded: number;
-} {
+}> {
   const now = new Date().toISOString();
   let ingredientsSeeded = 0;
   let menusSeeded = 0;
 
-  runImmediateTransaction(db, () => {
-    const insertIngredient = db.prepare(`
-      INSERT OR IGNORE INTO ingredients (code, name, base_unit, low_stock_threshold, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-    const findIngredient = db.prepare('SELECT id FROM ingredients WHERE code = ?');
-    const insertBalance = db.prepare(`
-      INSERT OR IGNORE INTO inventory_balances (ingredient_id, location, quantity, updated_at)
-      VALUES (?, ?, ?, ?)
-    `);
-
+  await runImmediateTransaction(db, async (tx) => {
     const ingredientIds = new Map<string, number>();
 
     for (const item of DEMO_INGREDIENTS) {
-      const res = insertIngredient.run(
+      const res = await tx.run(
+        `
+        INSERT OR IGNORE INTO ingredients (code, name, base_unit, low_stock_threshold, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        `,
         item.code,
         item.name,
         item.baseUnit,
         item.lowStockThreshold,
         now,
       );
-      if (Number(res.changes) > 0) {
+      if (res.changes > 0) {
         ingredientsSeeded += 1;
       }
-      const row = findIngredient.get(item.code) as { id: number };
+      const row = (await tx.get<{ id: number }>(
+        'SELECT id FROM ingredients WHERE code = ?',
+        item.code,
+      ))!;
       ingredientIds.set(item.code, row.id);
 
-      insertBalance.run(row.id, 'warehouse', item.warehouseQuantity, now);
-      insertBalance.run(row.id, 'operations', item.operationsQuantity, now);
+      await tx.run(
+        `
+        INSERT OR IGNORE INTO inventory_balances (ingredient_id, location, quantity, updated_at)
+        VALUES (?, ?, ?, ?)
+        `,
+        row.id,
+        'warehouse',
+        item.warehouseQuantity,
+        now,
+      );
+      await tx.run(
+        `
+        INSERT OR IGNORE INTO inventory_balances (ingredient_id, location, quantity, updated_at)
+        VALUES (?, ?, ?, ?)
+        `,
+        row.id,
+        'operations',
+        item.operationsQuantity,
+        now,
+      );
     }
 
-    const insertMenu = db.prepare(`
-      INSERT OR IGNORE INTO menu_items (code, name, category, price_idr, is_active, created_at)
-      VALUES (?, ?, ?, ?, 1, ?)
-    `);
-    const findMenu = db.prepare('SELECT id FROM menu_items WHERE code = ?');
-    const insertRecipe = db.prepare(`
-      INSERT OR IGNORE INTO recipe_lines (menu_item_id, ingredient_id, quantity_base)
-      VALUES (?, ?, ?)
-    `);
-
     for (const menu of DEMO_MENUS) {
-      const res = insertMenu.run(menu.code, menu.name, menu.category, menu.priceIdr, now);
-      if (Number(res.changes) > 0) {
+      const res = await tx.run(
+        `
+        INSERT OR IGNORE INTO menu_items (code, name, category, price_idr, is_active, created_at)
+        VALUES (?, ?, ?, ?, 1, ?)
+        `,
+        menu.code,
+        menu.name,
+        menu.category,
+        menu.priceIdr,
+        now,
+      );
+      if (res.changes > 0) {
         menusSeeded += 1;
       }
-      const menuRow = findMenu.get(menu.code) as { id: number };
+      const menuRow = (await tx.get<{ id: number }>(
+        'SELECT id FROM menu_items WHERE code = ?',
+        menu.code,
+      ))!;
       for (const line of menu.recipe) {
         const ingredientId = ingredientIds.get(line.ingredientCode);
         if (!ingredientId) {
           throw new Error(`Kode bahan resep tidak ditemukan: ${line.ingredientCode}`);
         }
-        insertRecipe.run(menuRow.id, ingredientId, line.quantityBase);
+        await tx.run(
+          `
+          INSERT OR IGNORE INTO recipe_lines (menu_item_id, ingredient_id, quantity_base)
+          VALUES (?, ?, ?)
+          `,
+          menuRow.id,
+          ingredientId,
+          line.quantityBase,
+        );
       }
     }
 
-    seedDemoUsers(db, now);
+    await seedDemoUsers(tx, now);
   });
 
   return { ingredientsSeeded, menusSeeded };
@@ -893,12 +918,12 @@ export function seedDemoData(db: DatabaseSync): {
  * Resets all simulated operational demo records back to the pristine initial balances
  * while preserving user accounts and active sessions.
  */
-export function resetDemoDatabase(db: DatabaseSync): {
+export async function resetDemoDatabase(db: DbClient): Promise<{
   ingredientsSeeded: number;
   menusSeeded: number;
-} {
-  runImmediateTransaction(db, () => {
-    db.exec(`
+}> {
+  await runImmediateTransaction(db, async (tx) => {
+    await tx.execMultiple(`
       DELETE FROM kitchen_tickets;
       DELETE FROM payments;
       DELETE FROM stock_reservations;
@@ -922,14 +947,19 @@ const isDirectRun =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirectRun) {
-  const db = openDatabase();
-  try {
-    runMigrations(db);
-    const summary = seedDemoData(db);
-    console.log(
-      `Seed data simulasi selesai (bahan baru: ${summary.ingredientsSeeded}, menu baru: ${summary.menusSeeded}).`,
-    );
-  } finally {
-    db.close();
-  }
+  void (async () => {
+    const db = openDatabase();
+    try {
+      await runMigrations(db);
+      const summary = await seedDemoData(db);
+      console.log(
+        `Seed data simulasi selesai (bahan baru: ${summary.ingredientsSeeded}, menu baru: ${summary.menusSeeded}).`,
+      );
+    } finally {
+      db.close();
+    }
+  })().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }

@@ -1,5 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
-import { runImmediateTransaction } from '../db/connection.js';
+import { runImmediateTransaction, type DbClient, type DbExecutor } from '../db/connection.js';
 import type { UserRole } from './authService.js';
 import { AppError } from '../utils/errors.js';
 import { generateReferenceCode } from '../utils/references.js';
@@ -53,29 +52,13 @@ interface RawShiftRow {
   closingSummaryJson: string | null;
 }
 
-function computeLiveShiftMetrics(
-  db: DatabaseSync,
+async function computeLiveShiftMetrics(
+  db: DbExecutor,
   shiftId: number,
   openingCashIdr: number,
   actualCashIdr: number | null,
-): ShiftSummaryMetrics {
-  const orderStats = db
-    .prepare(
-      `
-      SELECT
-        SUM(CASE WHEN o.status = 'paid' THEN 1 ELSE 0 END) AS paidOrderCount,
-        SUM(CASE WHEN o.status = 'pending_payment' THEN 1 ELSE 0 END) AS pendingOrderCount,
-        SUM(CASE WHEN o.status IN ('failed', 'expired', 'cancelled') THEN 1 ELSE 0 END) AS cancelledOrFailedOrderCount,
-        COALESCE(SUM(CASE WHEN o.status = 'paid' THEN o.total_idr ELSE 0 END), 0) AS grossSalesIdr,
-        COALESCE(SUM(CASE WHEN o.status = 'paid' AND p.method = 'cash' THEN o.total_idr ELSE 0 END), 0) AS cashSalesIdr,
-        COALESCE(SUM(CASE WHEN o.status = 'paid' AND p.method = 'transfer' THEN o.total_idr ELSE 0 END), 0) AS transferSalesIdr,
-        COALESCE(SUM(CASE WHEN o.status = 'paid' AND p.method = 'qris' THEN o.total_idr ELSE 0 END), 0) AS qrisSalesIdr
-      FROM orders o
-      LEFT JOIN payments p ON p.order_id = o.id
-      WHERE o.shift_id = ?
-      `,
-    )
-    .get(shiftId) as {
+): Promise<ShiftSummaryMetrics> {
+  const orderStats = (await db.get<{
     paidOrderCount: number | null;
     pendingOrderCount: number | null;
     cancelledOrFailedOrderCount: number | null;
@@ -83,18 +66,32 @@ function computeLiveShiftMetrics(
     cashSalesIdr: number;
     transferSalesIdr: number;
     qrisSalesIdr: number;
-  };
+  }>(
+    `
+    SELECT
+      SUM(CASE WHEN o.status = 'paid' THEN 1 ELSE 0 END) AS paidOrderCount,
+      SUM(CASE WHEN o.status = 'pending_payment' THEN 1 ELSE 0 END) AS pendingOrderCount,
+      SUM(CASE WHEN o.status IN ('failed', 'expired', 'cancelled') THEN 1 ELSE 0 END) AS cancelledOrFailedOrderCount,
+      COALESCE(SUM(CASE WHEN o.status = 'paid' THEN o.total_idr ELSE 0 END), 0) AS grossSalesIdr,
+      COALESCE(SUM(CASE WHEN o.status = 'paid' AND p.method = 'cash' THEN o.total_idr ELSE 0 END), 0) AS cashSalesIdr,
+      COALESCE(SUM(CASE WHEN o.status = 'paid' AND p.method = 'transfer' THEN o.total_idr ELSE 0 END), 0) AS transferSalesIdr,
+      COALESCE(SUM(CASE WHEN o.status = 'paid' AND p.method = 'qris' THEN o.total_idr ELSE 0 END), 0) AS qrisSalesIdr
+    FROM orders o
+    LEFT JOIN payments p ON p.order_id = o.id
+    WHERE o.shift_id = ?
+    `,
+    shiftId,
+  ))!;
 
-  const itemRow = db
-    .prepare(
-      `
-      SELECT COALESCE(SUM(oi.quantity), 0) AS totalItemsSold
-      FROM order_items oi
-      JOIN orders o ON o.id = oi.order_id
-      WHERE o.shift_id = ? AND o.status = 'paid'
-      `,
-    )
-    .get(shiftId) as { totalItemsSold: number };
+  const itemRow = (await db.get<{ totalItemsSold: number }>(
+    `
+    SELECT COALESCE(SUM(oi.quantity), 0) AS totalItemsSold
+    FROM order_items oi
+    JOIN orders o ON o.id = oi.order_id
+    WHERE o.shift_id = ? AND o.status = 'paid'
+    `,
+    shiftId,
+  ))!;
 
   const expectedCashIdr = openingCashIdr + (orderStats.cashSalesIdr ?? 0);
   const cashDifferenceIdr = actualCashIdr !== null ? actualCashIdr - expectedCashIdr : null;
@@ -114,12 +111,12 @@ function computeLiveShiftMetrics(
   };
 }
 
-function mapShiftRow(db: DatabaseSync, row: RawShiftRow): ShiftView {
+async function mapShiftRow(db: DbExecutor, row: RawShiftRow): Promise<ShiftView> {
   let summary: ShiftSummaryMetrics;
   if (row.status === 'closed' && row.closingSummaryJson) {
     summary = JSON.parse(row.closingSummaryJson) as ShiftSummaryMetrics;
   } else {
-    summary = computeLiveShiftMetrics(db, row.id, row.openingCashIdr, row.actualCashIdr);
+    summary = await computeLiveShiftMetrics(db, row.id, row.openingCashIdr, row.actualCashIdr);
   }
 
   return {
@@ -157,35 +154,37 @@ const SHIFT_SELECT_COLUMNS = `
   closing_summary_json AS closingSummaryJson
 `;
 
-export function getShiftById(db: DatabaseSync, shiftId: number): ShiftView | null {
-  const row = db
-    .prepare(`SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts WHERE id = ?`)
-    .get(shiftId) as RawShiftRow | undefined;
+export async function getShiftById(db: DbExecutor, shiftId: number): Promise<ShiftView | null> {
+  const row = await db.get<RawShiftRow>(
+    `SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts WHERE id = ?`,
+    shiftId,
+  );
 
   return row ? mapShiftRow(db, row) : null;
 }
 
-export function getOpenShift(db: DatabaseSync): ShiftView | null {
-  const row = db
-    .prepare(`SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1`)
-    .get() as RawShiftRow | undefined;
+export async function getOpenShift(db: DbExecutor): Promise<ShiftView | null> {
+  const row = await db.get<RawShiftRow>(
+    `SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1`,
+  );
 
   return row ? mapShiftRow(db, row) : null;
 }
 
-export function listShifts(db: DatabaseSync, limit = 50): ShiftView[] {
-  const rows = db
-    .prepare(`SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts ORDER BY opened_at DESC, id DESC LIMIT ?`)
-    .all(limit) as unknown as RawShiftRow[];
+export async function listShifts(db: DbExecutor, limit = 50): Promise<ShiftView[]> {
+  const rows = await db.all<RawShiftRow>(
+    `SELECT ${SHIFT_SELECT_COLUMNS} FROM shifts ORDER BY opened_at DESC, id DESC LIMIT ?`,
+    limit,
+  );
 
-  return rows.map((row) => mapShiftRow(db, row));
+  return Promise.all(rows.map((row) => mapShiftRow(db, row)));
 }
 
-export function openShift(
-  db: DatabaseSync,
+export async function openShift(
+  db: DbClient,
   input: { openedBy: unknown; openingCashIdr?: unknown; openedByUserId?: number },
   nowUtc = getNowUtcIso(),
-): ShiftView {
+): Promise<ShiftView> {
   const fieldErrors: Record<string, string> = {};
   const openedBy = typeof input.openedBy === 'string' ? input.openedBy.trim() : '';
   if (openedBy.length < 2) {
@@ -202,10 +201,10 @@ export function openShift(
     throw new AppError(400, 'Periksa kembali data pembukaan shift.', 'VALIDATION_ERROR', fieldErrors);
   }
 
-  return runImmediateTransaction(db, () => {
-    const active = db.prepare("SELECT shift_code FROM shifts WHERE status = 'open' LIMIT 1").get() as
-      | { shift_code: string }
-      | undefined;
+  return runImmediateTransaction(db, async (tx) => {
+    const active = await tx.get<{ shift_code: string }>(
+      "SELECT shift_code FROM shifts WHERE status = 'open' LIMIT 1",
+    );
     if (active) {
       throw new AppError(
         409,
@@ -214,22 +213,25 @@ export function openShift(
       );
     }
 
-    const shiftCode = generateReferenceCode(db, 'shifts', 'shift_code', 'SHF', nowUtc);
-    const result = db
-      .prepare(
-        `
-        INSERT INTO shifts (shift_code, status, opened_by, opened_by_user_id, opened_at, opening_cash_idr)
-        VALUES (?, 'open', ?, ?, ?, ?)
-        `,
-      )
-      .run(shiftCode, openedBy, input.openedByUserId ?? null, nowUtc, rawCash);
+    const shiftCode = await generateReferenceCode(tx, 'shifts', 'shift_code', 'SHF', nowUtc);
+    const result = await tx.run(
+      `
+      INSERT INTO shifts (shift_code, status, opened_by, opened_by_user_id, opened_at, opening_cash_idr)
+      VALUES (?, 'open', ?, ?, ?, ?)
+      `,
+      shiftCode,
+      openedBy,
+      input.openedByUserId ?? null,
+      nowUtc,
+      rawCash,
+    );
 
-    return getShiftById(db, Number(result.lastInsertRowid))!;
+    return (await getShiftById(tx, result.lastInsertRowid))!;
   });
 }
 
-export function closeShift(
-  db: DatabaseSync,
+export async function closeShift(
+  db: DbClient,
   shiftId: number,
   input: {
     closedBy: unknown;
@@ -239,7 +241,7 @@ export function closeShift(
     actorRole?: UserRole;
   },
   nowUtc = getNowUtcIso(),
-): ShiftView {
+): Promise<ShiftView> {
   const fieldErrors: Record<string, string> = {};
   const closedBy = typeof input.closedBy === 'string' ? input.closedBy.trim() : '';
   if (closedBy.length < 2) {
@@ -262,20 +264,17 @@ export function closeShift(
 
   const notes = typeof input.notes === 'string' && input.notes.trim() ? input.notes.trim() : null;
 
-  return runImmediateTransaction(db, () => {
-    const row = db
-      .prepare(
-        'SELECT id, shift_code, status, opening_cash_idr, opened_by_user_id FROM shifts WHERE id = ?',
-      )
-      .get(shiftId) as
-      | {
-          id: number;
-          shift_code: string;
-          status: string;
-          opening_cash_idr: number;
-          opened_by_user_id: number | null;
-        }
-      | undefined;
+  return runImmediateTransaction(db, async (tx) => {
+    const row = await tx.get<{
+      id: number;
+      shift_code: string;
+      status: string;
+      opening_cash_idr: number;
+      opened_by_user_id: number | null;
+    }>(
+      'SELECT id, shift_code, status, opening_cash_idr, opened_by_user_id FROM shifts WHERE id = ?',
+      shiftId,
+    );
 
     if (!row) {
       throw new AppError(404, 'Shift tidak ditemukan.', 'SHIFT_NOT_FOUND');
@@ -298,17 +297,16 @@ export function closeShift(
       throw new AppError(409, `Shift ${row.shift_code} sudah ditutup sebelumnya.`, 'SHIFT_ALREADY_CLOSED');
     }
 
-    const pendingOrders = db
-      .prepare(
-        `
-        SELECT o.receipt_number AS receiptNumber
-        FROM orders o
-        JOIN payments p ON p.order_id = o.id
-        WHERE o.shift_id = ? AND (o.status = 'pending_payment' OR p.status = 'pending')
-        ORDER BY o.id ASC
-        `,
-      )
-      .all(shiftId) as Array<{ receiptNumber: string }>;
+    const pendingOrders = await tx.all<{ receiptNumber: string }>(
+      `
+      SELECT o.receipt_number AS receiptNumber
+      FROM orders o
+      JOIN payments p ON p.order_id = o.id
+      WHERE o.shift_id = ? AND (o.status = 'pending_payment' OR p.status = 'pending')
+      ORDER BY o.id ASC
+      `,
+      shiftId,
+    );
 
     if (pendingOrders.length > 0) {
       const receipts = pendingOrders.map((p) => p.receiptNumber).join(', ');
@@ -319,8 +317,8 @@ export function closeShift(
       );
     }
 
-    const summary = computeLiveShiftMetrics(db, shiftId, row.opening_cash_idr, actualCashIdr);
-    db.prepare(
+    const summary = await computeLiveShiftMetrics(tx, shiftId, row.opening_cash_idr, actualCashIdr);
+    await tx.run(
       `
       UPDATE shifts
       SET
@@ -333,8 +331,15 @@ export function closeShift(
         closing_summary_json = ?
       WHERE id = ?
       `,
-    ).run(closedBy, input.closedByUserId ?? null, nowUtc, actualCashIdr, notes, JSON.stringify(summary), shiftId);
+      closedBy,
+      input.closedByUserId ?? null,
+      nowUtc,
+      actualCashIdr,
+      notes,
+      JSON.stringify(summary),
+      shiftId,
+    );
 
-    return getShiftById(db, shiftId)!;
+    return (await getShiftById(tx, shiftId))!;
   });
 }

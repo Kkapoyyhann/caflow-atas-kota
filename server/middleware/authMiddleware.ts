@@ -1,5 +1,5 @@
 import type express from 'express';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../db/connection.js';
 import {
   getUserBySessionToken,
   SESSION_TTL_SECONDS,
@@ -45,6 +45,13 @@ export function shouldUseSecureCookie(req: express.Request): boolean {
   if (process.env.CAFLOW_COOKIE_SECURE === 'true') {
     return true;
   }
+  if (process.env.VERCEL === '1') {
+    return true;
+  }
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  if (typeof forwardedProto === 'string' && forwardedProto.split(',')[0].trim() === 'https') {
+    return true;
+  }
   return process.env.NODE_ENV === 'production' && req.secure;
 }
 
@@ -81,9 +88,9 @@ export function buildClearSessionCookieHeader(secure = false): string {
 }
 
 /**
- * Verifies the HttpOnly session cookie against SQLite and attaches req.user.
+ * Verifies the HttpOnly session cookie against SQLite/Turso and attaches req.user.
  */
-export function requireAuth(db: DatabaseSync): express.RequestHandler {
+export function requireAuth(db: DbClient): express.RequestHandler {
   return (req, _res, next) => {
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies[SESSION_COOKIE_NAME];
@@ -92,14 +99,22 @@ export function requireAuth(db: DatabaseSync): express.RequestHandler {
       return;
     }
 
-    const user = getUserBySessionToken(db, token);
-    if (!user) {
-      next(new AppError(401, 'Sesi login Anda sudah berakhir atau tidak valid. Silakan login kembali.', 'UNAUTHENTICATED'));
-      return;
-    }
-
-    req.user = user;
-    next();
+    void getUserBySessionToken(db, token)
+      .then((user) => {
+        if (!user) {
+          next(
+            new AppError(
+              401,
+              'Sesi login Anda sudah berakhir atau tidak valid. Silakan login kembali.',
+              'UNAUTHENTICATED',
+            ),
+          );
+          return;
+        }
+        req.user = user;
+        next();
+      })
+      .catch(next);
   };
 }
 

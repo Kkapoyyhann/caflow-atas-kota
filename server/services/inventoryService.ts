@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
-import { runImmediateTransaction } from '../db/connection.js';
+import { runImmediateTransaction, type DbClient, type DbExecutor } from '../db/connection.js';
 import { AppError } from '../utils/errors.js';
 import { generateReferenceCode } from '../utils/references.js';
 import { formatUtcToWibDateTime, getNowUtcIso } from '../utils/time.js';
@@ -76,39 +75,8 @@ function deriveStockStatus(availableQty: number, threshold: number): {
   return { status: 'ok', statusLabel: 'Stok Aman' };
 }
 
-export function listInventory(db: DatabaseSync): InventoryItemView[] {
-  const rows = db
-    .prepare(
-      `
-      SELECT
-        i.id,
-        i.code,
-        i.name,
-        i.base_unit AS baseUnit,
-        i.low_stock_threshold AS lowStockThreshold,
-        COALESCE(bw.quantity, 0) AS warehouseQuantity,
-        COALESCE(bo.quantity, 0) AS operationsQuantity,
-        COALESCE(res.reservedQty, 0) AS reservedQuantity,
-        CASE
-          WHEN COALESCE(bo.updated_at, '') > COALESCE(bw.updated_at, '')
-            THEN COALESCE(bo.updated_at, i.created_at)
-          ELSE COALESCE(bw.updated_at, i.created_at)
-        END AS updatedAtUtc
-      FROM ingredients i
-      LEFT JOIN inventory_balances bw
-        ON bw.ingredient_id = i.id AND bw.location = 'warehouse'
-      LEFT JOIN inventory_balances bo
-        ON bo.ingredient_id = i.id AND bo.location = 'operations'
-      LEFT JOIN (
-        SELECT ingredient_id, SUM(quantity_base) AS reservedQty
-        FROM stock_reservations
-        WHERE status = 'active'
-        GROUP BY ingredient_id
-      ) res ON res.ingredient_id = i.id
-      ORDER BY i.id ASC
-      `,
-    )
-    .all() as Array<{
+export async function listInventory(db: DbExecutor): Promise<InventoryItemView[]> {
+  const rows = await db.all<{
     id: number;
     code: string;
     name: string;
@@ -118,7 +86,36 @@ export function listInventory(db: DatabaseSync): InventoryItemView[] {
     operationsQuantity: number;
     reservedQuantity: number;
     updatedAtUtc: string;
-  }>;
+  }>(
+    `
+    SELECT
+      i.id,
+      i.code,
+      i.name,
+      i.base_unit AS baseUnit,
+      i.low_stock_threshold AS lowStockThreshold,
+      COALESCE(bw.quantity, 0) AS warehouseQuantity,
+      COALESCE(bo.quantity, 0) AS operationsQuantity,
+      COALESCE(res.reservedQty, 0) AS reservedQuantity,
+      CASE
+        WHEN COALESCE(bo.updated_at, '') > COALESCE(bw.updated_at, '')
+          THEN COALESCE(bo.updated_at, i.created_at)
+        ELSE COALESCE(bw.updated_at, i.created_at)
+      END AS updatedAtUtc
+    FROM ingredients i
+    LEFT JOIN inventory_balances bw
+      ON bw.ingredient_id = i.id AND bw.location = 'warehouse'
+    LEFT JOIN inventory_balances bo
+      ON bo.ingredient_id = i.id AND bo.location = 'operations'
+    LEFT JOIN (
+      SELECT ingredient_id, SUM(quantity_base) AS reservedQty
+      FROM stock_reservations
+      WHERE status = 'active'
+      GROUP BY ingredient_id
+    ) res ON res.ingredient_id = i.id
+    ORDER BY i.id ASC
+    `,
+  );
 
   return rows.map((row) => {
     const availableOperationsQuantity = row.operationsQuantity - row.reservedQuantity;
@@ -136,7 +133,7 @@ export function listInventory(db: DatabaseSync): InventoryItemView[] {
   });
 }
 
-function mapMovementRow(row: {
+type RawMovementRow = {
   id: number;
   referenceCode: string;
   movementType: 'receipt' | 'transfer_out' | 'transfer_in' | 'sale_usage';
@@ -153,17 +150,19 @@ function mapMovementRow(row: {
   requestId: string | null;
   orderId: number | null;
   createdAtUtc: string;
-}): StockMovementView {
+};
+
+function mapMovementRow(row: RawMovementRow): StockMovementView {
   return {
     ...row,
     createdAtWib: formatUtcToWibDateTime(row.createdAtUtc),
   };
 }
 
-export function listStockMovements(
-  db: DatabaseSync,
+export async function listStockMovements(
+  db: DbExecutor,
   options: { ingredientId?: number; movementType?: string; limit?: number } = {},
-): StockMovementView[] {
+): Promise<StockMovementView[]> {
   const conditions: string[] = [];
   const params: Array<string | number> = [];
 
@@ -180,53 +179,56 @@ export function listStockMovements(
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
   params.push(limit);
 
-  const rows = db
-    .prepare(
-      `
-      SELECT
-        m.id,
-        m.reference_code AS referenceCode,
-        m.movement_type AS movementType,
-        m.ingredient_id AS ingredientId,
-        i.code AS ingredientCode,
-        i.name AS ingredientName,
-        i.base_unit AS baseUnit,
-        m.location,
-        m.delta_quantity AS deltaQuantity,
-        m.balance_after AS balanceAfter,
-        m.recorded_by AS recordedBy,
-        m.receiving_section AS receivingSection,
-        m.notes,
-        m.request_id AS requestId,
-        m.order_id AS orderId,
-        m.created_at AS createdAtUtc
-      FROM stock_movements m
-      JOIN ingredients i ON i.id = m.ingredient_id
-      ${whereClause}
-      ORDER BY m.created_at DESC, m.id DESC
-      LIMIT ?
-      `,
-    )
-    .all(...params) as Array<Parameters<typeof mapMovementRow>[0]>;
+  const rows = await db.all<RawMovementRow>(
+    `
+    SELECT
+      m.id,
+      m.reference_code AS referenceCode,
+      m.movement_type AS movementType,
+      m.ingredient_id AS ingredientId,
+      i.code AS ingredientCode,
+      i.name AS ingredientName,
+      i.base_unit AS baseUnit,
+      m.location,
+      m.delta_quantity AS deltaQuantity,
+      m.balance_after AS balanceAfter,
+      m.recorded_by AS recordedBy,
+      m.receiving_section AS receivingSection,
+      m.notes,
+      m.request_id AS requestId,
+      m.order_id AS orderId,
+      m.created_at AS createdAtUtc
+    FROM stock_movements m
+    JOIN ingredients i ON i.id = m.ingredient_id
+    ${whereClause}
+    ORDER BY m.created_at DESC, m.id DESC
+    LIMIT ?
+    `,
+    ...params,
+  );
 
   return rows.map(mapMovementRow);
 }
 
-function getIngredientOrThrow(db: DatabaseSync, ingredientId: unknown): {
+async function getIngredientOrThrow(
+  db: DbExecutor,
+  ingredientId: unknown,
+): Promise<{
   id: number;
   code: string;
   name: string;
   baseUnit: BaseUnit;
-} {
+}> {
   const parsedId = Number(ingredientId);
   if (!Number.isInteger(parsedId) || parsedId <= 0) {
     throw new AppError(400, 'Pilih bahan yang valid terlebih dahulu.', 'INVALID_INGREDIENT', {
       ingredientId: 'Bahan wajib dipilih.',
     });
   }
-  const row = db
-    .prepare('SELECT id, code, name, base_unit AS baseUnit FROM ingredients WHERE id = ?')
-    .get(parsedId) as { id: number; code: string; name: string; baseUnit: BaseUnit } | undefined;
+  const row = await db.get<{ id: number; code: string; name: string; baseUnit: BaseUnit }>(
+    'SELECT id, code, name, base_unit AS baseUnit FROM ingredients WHERE id = ?',
+    parsedId,
+  );
 
   if (!row) {
     throw new AppError(404, 'Bahan yang dipilih tidak ditemukan.', 'INGREDIENT_NOT_FOUND', {
@@ -236,13 +238,17 @@ function getIngredientOrThrow(db: DatabaseSync, ingredientId: unknown): {
   return row;
 }
 
-function readBalancePair(db: DatabaseSync, ingredientId: number): {
+async function readBalancePair(
+  db: DbExecutor,
+  ingredientId: number,
+): Promise<{
   warehouseQuantity: number;
   operationsQuantity: number;
-} {
-  const rows = db
-    .prepare('SELECT location, quantity FROM inventory_balances WHERE ingredient_id = ?')
-    .all(ingredientId) as Array<{ location: 'warehouse' | 'operations'; quantity: number }>;
+}> {
+  const rows = await db.all<{ location: 'warehouse' | 'operations'; quantity: number }>(
+    'SELECT location, quantity FROM inventory_balances WHERE ingredient_id = ?',
+    ingredientId,
+  );
 
   let warehouseQuantity = 0;
   let operationsQuantity = 0;
@@ -253,34 +259,36 @@ function readBalancePair(db: DatabaseSync, ingredientId: number): {
   return { warehouseQuantity, operationsQuantity };
 }
 
-function getMovementsByRequestId(db: DatabaseSync, requestId: string): StockMovementView[] {
-  const rows = db
-    .prepare(
-      `
-      SELECT
-        m.id,
-        m.reference_code AS referenceCode,
-        m.movement_type AS movementType,
-        m.ingredient_id AS ingredientId,
-        i.code AS ingredientCode,
-        i.name AS ingredientName,
-        i.base_unit AS baseUnit,
-        m.location,
-        m.delta_quantity AS deltaQuantity,
-        m.balance_after AS balanceAfter,
-        m.recorded_by AS recordedBy,
-        m.receiving_section AS receivingSection,
-        m.notes,
-        m.request_id AS requestId,
-        m.order_id AS orderId,
-        m.created_at AS createdAtUtc
-      FROM stock_movements m
-      JOIN ingredients i ON i.id = m.ingredient_id
-      WHERE m.request_id = ?
-      ORDER BY m.id ASC
-      `,
-    )
-    .all(requestId) as Array<Parameters<typeof mapMovementRow>[0]>;
+async function getMovementsByRequestId(
+  db: DbExecutor,
+  requestId: string,
+): Promise<StockMovementView[]> {
+  const rows = await db.all<RawMovementRow>(
+    `
+    SELECT
+      m.id,
+      m.reference_code AS referenceCode,
+      m.movement_type AS movementType,
+      m.ingredient_id AS ingredientId,
+      i.code AS ingredientCode,
+      i.name AS ingredientName,
+      i.base_unit AS baseUnit,
+      m.location,
+      m.delta_quantity AS deltaQuantity,
+      m.balance_after AS balanceAfter,
+      m.recorded_by AS recordedBy,
+      m.receiving_section AS receivingSection,
+      m.notes,
+      m.request_id AS requestId,
+      m.order_id AS orderId,
+      m.created_at AS createdAtUtc
+    FROM stock_movements m
+    JOIN ingredients i ON i.id = m.ingredient_id
+    WHERE m.request_id = ?
+    ORDER BY m.id ASC
+    `,
+    requestId,
+  );
 
   return rows.map(mapMovementRow);
 }
@@ -304,8 +312,8 @@ function validateCommonFields(input: {
   return { recordedBy };
 }
 
-export function recordWarehouseReceipt(
-  db: DatabaseSync,
+export async function recordWarehouseReceipt(
+  db: DbClient,
   input: ReceiptInput,
   nowUtc = getNowUtcIso(),
 ) {
@@ -316,8 +324,8 @@ export function recordWarehouseReceipt(
       ? input.requestId.trim()
       : crypto.randomUUID();
 
-  return runImmediateTransaction(db, () => {
-    const existing = getMovementsByRequestId(db, requestId).filter(
+  return runImmediateTransaction(db, async (tx) => {
+    const existing = (await getMovementsByRequestId(tx, requestId)).filter(
       (m) => m.movementType === 'receipt',
     );
     if (existing.length > 0) {
@@ -327,31 +335,34 @@ export function recordWarehouseReceipt(
         idempotentReplay: true,
         quantityBase: first.deltaQuantity,
         movement: first,
-        balances: readBalancePair(db, first.ingredientId),
+        balances: await readBalancePair(tx, first.ingredientId),
       };
     }
 
-    const ingredient = getIngredientOrThrow(db, input.ingredientId);
+    const ingredient = await getIngredientOrThrow(tx, input.ingredientId);
     const quantityBase = convertToBaseUnit(input.quantity, input.unit, ingredient.baseUnit);
-    const currentBalances = readBalancePair(db, ingredient.id);
+    const currentBalances = await readBalancePair(tx, ingredient.id);
     const newWarehouseQty = currentBalances.warehouseQuantity + quantityBase;
-    const referenceCode = generateReferenceCode(
-      db,
+    const referenceCode = await generateReferenceCode(
+      tx,
       'stock_movements',
       'reference_code',
       'RCV',
       nowUtc,
     );
 
-    db.prepare(
+    await tx.run(
       `
       UPDATE inventory_balances
       SET quantity = ?, updated_at = ?
       WHERE ingredient_id = ? AND location = 'warehouse'
       `,
-    ).run(newWarehouseQty, nowUtc, ingredient.id);
+      newWarehouseQty,
+      nowUtc,
+      ingredient.id,
+    );
 
-    db.prepare(
+    await tx.run(
       `
       INSERT INTO stock_movements (
         reference_code, movement_type, ingredient_id, location,
@@ -359,7 +370,6 @@ export function recordWarehouseReceipt(
         notes, request_id, order_id, created_at
       ) VALUES (?, 'receipt', ?, 'warehouse', ?, ?, ?, NULL, ?, ?, NULL, ?)
       `,
-    ).run(
       referenceCode,
       ingredient.id,
       quantityBase,
@@ -370,7 +380,7 @@ export function recordWarehouseReceipt(
       nowUtc,
     );
 
-    const saved = getMovementsByRequestId(db, requestId)[0];
+    const saved = (await getMovementsByRequestId(tx, requestId))[0];
     return {
       referenceCode,
       idempotentReplay: false,
@@ -384,8 +394,8 @@ export function recordWarehouseReceipt(
   });
 }
 
-export function transferWarehouseToOperations(
-  db: DatabaseSync,
+export async function transferWarehouseToOperations(
+  db: DbClient,
   input: TransferInput,
   nowUtc = getNowUtcIso(),
 ) {
@@ -406,8 +416,8 @@ export function transferWarehouseToOperations(
       ? input.requestId.trim()
       : crypto.randomUUID();
 
-  return runImmediateTransaction(db, () => {
-    const existing = getMovementsByRequestId(db, requestId).filter(
+  return runImmediateTransaction(db, async (tx) => {
+    const existing = (await getMovementsByRequestId(tx, requestId)).filter(
       (m) => m.movementType === 'transfer_out' || m.movementType === 'transfer_in',
     );
     if (existing.length > 0) {
@@ -421,13 +431,13 @@ export function transferWarehouseToOperations(
         createdAtUtc: outMove.createdAtUtc,
         createdAtWib: outMove.createdAtWib,
         movements: existing,
-        balances: readBalancePair(db, outMove.ingredientId),
+        balances: await readBalancePair(tx, outMove.ingredientId),
       };
     }
 
-    const ingredient = getIngredientOrThrow(db, input.ingredientId);
+    const ingredient = await getIngredientOrThrow(tx, input.ingredientId);
     const quantityBase = convertToBaseUnit(input.quantity, input.unit, ingredient.baseUnit);
-    const currentBalances = readBalancePair(db, ingredient.id);
+    const currentBalances = await readBalancePair(tx, ingredient.id);
 
     if (currentBalances.warehouseQuantity < quantityBase) {
       const availFormatted = currentBalances.warehouseQuantity.toLocaleString('id-ID');
@@ -444,35 +454,32 @@ export function transferWarehouseToOperations(
 
     const newWarehouseQty = currentBalances.warehouseQuantity - quantityBase;
     const newOperationsQty = currentBalances.operationsQuantity + quantityBase;
-    const referenceCode = generateReferenceCode(
-      db,
+    const referenceCode = await generateReferenceCode(
+      tx,
       'stock_movements',
       'reference_code',
       'TRF',
       nowUtc,
     );
 
-    const updateBalance = db.prepare(
-      `
+    const updateSql = `
       UPDATE inventory_balances
       SET quantity = ?, updated_at = ?
       WHERE ingredient_id = ? AND location = ?
-      `,
-    );
-    updateBalance.run(newWarehouseQty, nowUtc, ingredient.id, 'warehouse');
-    updateBalance.run(newOperationsQty, nowUtc, ingredient.id, 'operations');
+    `;
+    await tx.run(updateSql, newWarehouseQty, nowUtc, ingredient.id, 'warehouse');
+    await tx.run(updateSql, newOperationsQty, nowUtc, ingredient.id, 'operations');
 
-    const insertMovement = db.prepare(
-      `
+    const insertSql = `
       INSERT INTO stock_movements (
         reference_code, movement_type, ingredient_id, location,
         delta_quantity, balance_after, recorded_by, receiving_section,
         notes, request_id, order_id, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
-      `,
-    );
+    `;
 
-    insertMovement.run(
+    await tx.run(
+      insertSql,
       referenceCode,
       'transfer_out',
       ingredient.id,
@@ -486,7 +493,8 @@ export function transferWarehouseToOperations(
       nowUtc,
     );
 
-    insertMovement.run(
+    await tx.run(
+      insertSql,
       referenceCode,
       'transfer_in',
       ingredient.id,
@@ -500,7 +508,7 @@ export function transferWarehouseToOperations(
       nowUtc,
     );
 
-    const savedMovements = getMovementsByRequestId(db, requestId);
+    const savedMovements = await getMovementsByRequestId(tx, requestId);
     return {
       referenceCode,
       idempotentReplay: false,

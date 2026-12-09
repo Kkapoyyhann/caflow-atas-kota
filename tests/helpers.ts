@@ -3,8 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { DatabaseSync } from 'node:sqlite';
-import { openDatabase } from '../server/db/connection.js';
+import { openDatabase, type DbClient } from '../server/db/connection.js';
 import { runMigrations } from '../server/db/migrate.js';
 import { seedDemoData } from '../server/db/seed.js';
 import { createApp, type CreateAppOptions } from '../server/app.js';
@@ -12,17 +11,19 @@ import { createApp, type CreateAppOptions } from '../server/app.js';
 export interface TempDbContext {
   dir: string;
   dbPath: string;
-  db: DatabaseSync;
+  db: DbClient;
   cleanup: () => void;
 }
 
-export function createTempDb(options: { seed?: boolean } = { seed: true }): TempDbContext {
+export async function createTempDb(
+  options: { seed?: boolean } = { seed: true },
+): Promise<TempDbContext> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caflow-test-'));
   const dbPath = path.join(dir, 'test.sqlite');
   const db = openDatabase(dbPath);
-  runMigrations(db);
+  await runMigrations(db);
   if (options.seed !== false) {
-    seedDemoData(db);
+    await seedDemoData(db);
   }
 
   return {
@@ -35,13 +36,17 @@ export function createTempDb(options: { seed?: boolean } = { seed: true }): Temp
       } catch {
         // Already closed
       }
-      fs.rmSync(dir, { recursive: true, force: true });
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      } catch {
+        // On Windows, libSQL native handles may release slightly after close().
+      }
     },
   };
 }
 
 export async function startTestServer(
-  db: DatabaseSync,
+  db: DbClient,
   options: Omit<CreateAppOptions, 'staticClientDir'> = {},
 ): Promise<{
   baseUrl: string;

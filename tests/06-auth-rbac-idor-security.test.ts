@@ -10,8 +10,8 @@ import {
 } from '../server/services/authService.js';
 import { resetDemoDatabase } from '../server/db/seed.js';
 
-test('authService hashes and verifies passwords with scrypt, manages sessions, and survives demo reset', () => {
-  const ctx = createTempDb({ seed: true });
+test('authService hashes and verifies passwords with scrypt, manages sessions, and survives demo reset', async () => {
+  const ctx = await createTempDb({ seed: true });
   try {
     const hash = hashPassword('super-secret');
     assert.ok(hash.startsWith('scrypt$'));
@@ -22,31 +22,31 @@ test('authService hashes and verifies passwords with scrypt, manages sessions, a
     assert.equal(verifyPassword('anything', 'scrypt$salt$abcd'), false);
 
     const loginTime = '2026-12-03T08:00:00.000Z';
-    const login = authenticateUser(ctx.db, 'owner', 'caflow-owner', loginTime);
+    const login = await authenticateUser(ctx.db, 'owner', 'caflow-owner', loginTime);
     assert.equal(login.user.username, 'owner');
     assert.equal(login.user.role, 'owner');
 
-    const resolved = getUserBySessionToken(ctx.db, login.sessionToken, '2026-12-03T10:00:00.000Z');
+    const resolved = await getUserBySessionToken(ctx.db, login.sessionToken, '2026-12-03T10:00:00.000Z');
     assert.equal(resolved?.username, 'owner');
 
-    resetDemoDatabase(ctx.db);
-    const afterReset = getUserBySessionToken(ctx.db, login.sessionToken, '2026-12-03T10:05:00.000Z');
+    await resetDemoDatabase(ctx.db);
+    const afterReset = await getUserBySessionToken(ctx.db, login.sessionToken, '2026-12-03T10:05:00.000Z');
     assert.equal(afterReset?.username, 'owner');
 
-    const expired = getUserBySessionToken(ctx.db, login.sessionToken, '2026-12-04T10:00:00.000Z');
+    const expired = await getUserBySessionToken(ctx.db, login.sessionToken, '2026-12-04T10:00:00.000Z');
     assert.equal(expired, null);
 
-    const secondLogin = authenticateUser(ctx.db, 'kasir1', 'caflow-kasir', loginTime);
-    assert.equal(getUserBySessionToken(ctx.db, secondLogin.sessionToken, loginTime)?.role, 'cashier');
-    revokeSessionToken(ctx.db, secondLogin.sessionToken);
-    assert.equal(getUserBySessionToken(ctx.db, secondLogin.sessionToken, loginTime), null);
+    const secondLogin = await authenticateUser(ctx.db, 'kasir1', 'caflow-kasir', loginTime);
+    assert.equal((await getUserBySessionToken(ctx.db, secondLogin.sessionToken, loginTime))?.role, 'cashier');
+    await revokeSessionToken(ctx.db, secondLogin.sessionToken);
+    assert.equal(await getUserBySessionToken(ctx.db, secondLogin.sessionToken, loginTime), null);
   } finally {
     ctx.cleanup();
   }
 });
 
 test('HTTP security: auth cookies, RBAC, anti-IDOR, anti-spoofing, headers, validators, and rate limiting', async () => {
-  const ctx = createTempDb({ seed: true });
+  const ctx = await createTempDb({ seed: true });
   const srv = await startTestServer(ctx.db, {
     loginRateLimit: { maxAttempts: 3, windowMs: 60_000 },
   });

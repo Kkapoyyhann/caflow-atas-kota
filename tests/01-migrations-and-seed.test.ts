@@ -8,28 +8,28 @@ import { listMenuCatalog } from '../server/services/cashierService.js';
 import { createAuthenticatedClient, createTempDb, startTestServer } from './helpers.js';
 
 test('Prompt 1: migrations and demo seed are idempotent and survive restart', async () => {
-  const ctx = createTempDb({ seed: false });
+  const ctx = await createTempDb({ seed: false });
   try {
     // Run migrations and seed twice
-    const secondMigrate = runMigrations(ctx.db);
+    const secondMigrate = await runMigrations(ctx.db);
     assert.equal(secondMigrate.length, 0);
 
-    const firstSeed = seedDemoData(ctx.db);
+    const firstSeed = await seedDemoData(ctx.db);
     assert.ok(firstSeed.ingredientsSeeded >= 1);
     assert.ok(firstSeed.menusSeeded >= 1);
 
-    const secondSeed = seedDemoData(ctx.db);
+    const secondSeed = await seedDemoData(ctx.db);
     assert.equal(secondSeed.ingredientsSeeded, 0);
     assert.equal(secondSeed.menusSeeded, 0);
 
-    const inventory = listInventory(ctx.db);
+    const inventory = await listInventory(ctx.db);
     const beans = inventory.find((item) => item.code === 'ING-BEANS-01');
     assert.ok(beans, 'Acceptance fixture coffee beans must exist');
     assert.equal(beans.warehouseQuantity, 2000);
     assert.equal(beans.operationsQuantity, 0);
     assert.equal(beans.baseUnit, 'g');
 
-    const menus = listMenuCatalog(ctx.db);
+    const menus = await listMenuCatalog(ctx.db);
     const americano = menus.find((m) => m.code === 'MNU-AMERICANO-01');
     assert.ok(americano, 'Acceptance fixture Demo Americano must exist');
     assert.equal(americano.priceIdr, 15000);

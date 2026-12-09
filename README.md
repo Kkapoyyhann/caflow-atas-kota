@@ -84,10 +84,10 @@ Five demo accounts across **4 roles** (`owner`, `warehouse`, `cashier`, `kitchen
 
 | Layer | Technology |
 | :--- | :--- |
-| **Runtime** | Node.js `>= 24.0.0` (built-in `node:sqlite`, `node:crypto`, `node:test`) |
+| **Runtime** | Node.js `>= 20.0.0` (built-in `node:crypto`, `node:test`) |
 | **Frontend** | React 19, TypeScript 5.8, Vite 6, custom CSS (*Alabaster & Deep Burgundy*), self-hosted fonts (`Fraunces`, `Plus Jakarta Sans`, `JetBrains Mono`) |
-| **Backend** | Express 4 (modular domain routers, centralized error handling, single-process production build) |
-| **Database** | SQLite on disk (`data/caflow.sqlite`, git-ignored), parameterized SQL, foreign keys, `CHECK` constraints, versioned migrations (`001`–`004`) |
+| **Backend** | Express 4 (modular domain routers, centralized error handling, single-process local build & Vercel serverless `api/index.ts`) |
+| **Database** | libSQL / SQLite (`@libsql/client`): local `data/caflow.sqlite` file offline or cloud **Turso** (`TURSO_DATABASE_URL`) in production, parameterized SQL, foreign keys, `CHECK` constraints, bundled versioned migrations (`001`–`004`) |
 | **Reporting** | `exceljs` for WIB daily detail, daily summary, and monthly recap `.xlsx` workbooks |
 | **Testing & CI** | `node:test` + `tsx` against isolated temporary SQLite databases, automated in GitHub Actions |
 
@@ -147,7 +147,16 @@ npm.cmd run build
 npm.cmd start
 ```
 
-Then open **`http://127.0.0.1:3001`**. By default the server binds strictly to `127.0.0.1`. Database location can be configured via `CAFLOW_DB_PATH` (see `.env.example`).
+Then open **`http://127.0.0.1:3001`**. By default the server binds strictly to `127.0.0.1`. Database location can be configured via `CAFLOW_DB_PATH` (or `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` for Turso cloud; see `.env.example`).
+
+### Deploying to Vercel + Turso (Free Tier)
+
+1. Create a free SQLite database on [Turso](https://turso.tech) and generate a **Read & Write** token.
+2. Import this repository in [Vercel](https://vercel.com) (`vercel.json` builds the Vite SPA to `dist/client` and routes `/api/*` to `api/index.ts`).
+3. Set two Environment Variables in Vercel Project Settings:
+   - `TURSO_DATABASE_URL` (`libsql://...`)
+   - `TURSO_AUTH_TOKEN`
+4. Click **Deploy** — on first request, `api/index.ts` automatically runs migrations (`001`–`004`) and idempotently seeds the simulated catalog & 5 demo accounts.
 
 ---
 

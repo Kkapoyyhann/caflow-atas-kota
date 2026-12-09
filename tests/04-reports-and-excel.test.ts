@@ -17,14 +17,14 @@ import {
 import { createTempDb } from './helpers.js';
 
 test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs sales usage, and Excel cell verification', async () => {
-  const ctx = createTempDb();
+  const ctx = await createTempDb();
   try {
-    const beans = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
-    const americano = listMenuCatalog(ctx.db).find((m) => m.code === 'MNU-AMERICANO-01')!;
+    const beans = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
+    const americano = (await listMenuCatalog(ctx.db)).find((m) => m.code === 'MNU-AMERICANO-01')!;
 
     // All timestamps chosen on WIB date 2026-11-20:
     // 2026-11-20 08:00:00 WIB = 2026-11-20T01:00:00.000Z
-    transferWarehouseToOperations(
+    await transferWarehouseToOperations(
       ctx.db,
       {
         ingredientId: beans.id,
@@ -37,14 +37,14 @@ test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs 
       '2026-11-20T01:00:00.000Z',
     );
 
-    const shift = openShift(
+    const shift = await openShift(
       ctx.db,
       { openedBy: 'Kasir - Nadia', openingCashIdr: 100000 },
       '2026-11-20T01:05:00.000Z',
     );
 
     // Two-cup Demo Americano sale paid at 2026-11-20 09:30:00 WIB (02:30:00Z)
-    const order1 = checkoutOrder(
+    const order1 = await checkoutOrder(
       ctx.db,
       {
         shiftId: shift.id,
@@ -53,7 +53,7 @@ test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs 
       },
       '2026-11-20T02:29:00.000Z',
     );
-    confirmSimulatedPayment(
+    await confirmSimulatedPayment(
       ctx.db,
       order1.id,
       { method: 'qris' },
@@ -61,7 +61,7 @@ test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs 
     );
 
     // Payment just after midnight WIB: 2026-11-21 00:05:00 WIB = 2026-11-20T17:05:00.000Z
-    const orderMidnight = checkoutOrder(
+    const orderMidnight = await checkoutOrder(
       ctx.db,
       {
         shiftId: shift.id,
@@ -70,7 +70,7 @@ test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs 
       },
       '2026-11-20T17:04:00.000Z',
     );
-    confirmSimulatedPayment(
+    await confirmSimulatedPayment(
       ctx.db,
       orderMidnight.id,
       { method: 'transfer' },
@@ -78,7 +78,7 @@ test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs 
     );
 
     // 1. Check 2026-11-20 WIB report (must ONLY include the 2-cup sale, NOT the midnight sale)
-    const dayReport = getDailyReport(ctx.db, '2026-11-20');
+    const dayReport = await getDailyReport(ctx.db, '2026-11-20');
     assert.equal(dayReport.summary.paidTransactionCount, 1);
     assert.equal(dayReport.summary.totalItemsSold, 2);
     assert.equal(dayReport.summary.grossSalesIdr, 30000);
@@ -94,14 +94,14 @@ test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs 
     assert.equal(dayReport.warehouseTransfers[0].transferredQuantityBase, 1000);
 
     // 2. Check midnight WIB payment landed on 2026-11-21
-    const nextDayReport = getDailyReport(ctx.db, '2026-11-21');
+    const nextDayReport = await getDailyReport(ctx.db, '2026-11-21');
     assert.equal(nextDayReport.summary.paidTransactionCount, 1);
     assert.equal(nextDayReport.summary.totalItemsSold, 1);
     assert.equal(nextDayReport.summary.grossSalesIdr, 15000);
     assert.equal(nextDayReport.recipeUsage[0].usedQuantityBase, 18);
 
     // 3. Check empty day returns zero totals cleanly
-    const emptyDayReport = getDailyReport(ctx.db, '2026-11-19');
+    const emptyDayReport = await getDailyReport(ctx.db, '2026-11-19');
     assert.equal(emptyDayReport.summary.paidTransactionCount, 0);
     assert.equal(emptyDayReport.summary.totalItemsSold, 0);
     assert.equal(emptyDayReport.summary.grossSalesIdr, 0);
@@ -140,7 +140,7 @@ test('Prompt 4: WIB daily report, midnight boundary, separation of transfers vs 
     assert.equal(detailSheet.getRow(5).getCell(9).value, 30000);
 
     // 5. Verify monthly recap combines both WIB days (Rp45,000, 3 cups, 54 g usage)
-    const monthlyReport = getMonthlyReport(ctx.db, '2026-11');
+    const monthlyReport = await getMonthlyReport(ctx.db, '2026-11');
     assert.equal(monthlyReport.summary.activeDaysWithSales, 2);
     assert.equal(monthlyReport.summary.paidTransactionCount, 2);
     assert.equal(monthlyReport.summary.totalItemsSold, 3);

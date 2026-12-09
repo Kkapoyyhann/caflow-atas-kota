@@ -1,5 +1,5 @@
 import express from 'express';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbClient } from '../db/connection.js';
 import { requireAuth } from '../middleware/authMiddleware.js';
 import {
   createLoginRateLimiter,
@@ -18,7 +18,7 @@ export interface ApiRouterOptions {
 }
 
 export function createApiRouter(
-  db: DatabaseSync,
+  db: DbClient,
   options: ApiRouterOptions = {},
 ): express.Router {
   const router = express.Router();

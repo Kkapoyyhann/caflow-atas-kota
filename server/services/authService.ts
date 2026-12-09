@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbExecutor } from '../db/connection.js';
 import { AppError } from '../utils/errors.js';
 import { getNowUtcIso } from '../utils/time.js';
 
@@ -97,22 +97,21 @@ export function hashSessionToken(rawToken: string): string {
 /**
  * Idempotently seeds the demo user accounts for local evaluation and automated tests.
  */
-export function seedDemoUsers(db: DatabaseSync, nowUtc = getNowUtcIso()): number {
-  const insertUser = db.prepare(`
-    INSERT OR IGNORE INTO users (username, display_name, role, password_hash, is_active, created_at)
-    VALUES (?, ?, ?, ?, 1, ?)
-  `);
-
+export async function seedDemoUsers(db: DbExecutor, nowUtc = getNowUtcIso()): Promise<number> {
   let seededCount = 0;
   for (const account of DEMO_USERS) {
-    const res = insertUser.run(
+    const res = await db.run(
+      `
+      INSERT OR IGNORE INTO users (username, display_name, role, password_hash, is_active, created_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+      `,
       account.username,
       account.displayName,
       account.role,
       hashPassword(account.password),
       nowUtc,
     );
-    if (Number(res.changes) > 0) {
+    if (res.changes > 0) {
       seededCount += 1;
     }
   }
@@ -131,12 +130,12 @@ interface RawUserRow {
 /**
  * Authenticates a user by username and password, creating a new persisted session.
  */
-export function authenticateUser(
-  db: DatabaseSync,
+export async function authenticateUser(
+  db: DbExecutor,
   rawUsername: unknown,
   rawPassword: unknown,
   nowUtc = getNowUtcIso(),
-): { user: AuthenticatedUser; sessionToken: string; expiresAtUtc: string } {
+): Promise<{ user: AuthenticatedUser; sessionToken: string; expiresAtUtc: string }> {
   const username = typeof rawUsername === 'string' ? rawUsername.trim().toLowerCase() : '';
   const password = typeof rawPassword === 'string' ? rawPassword : '';
 
@@ -147,40 +146,43 @@ export function authenticateUser(
     });
   }
 
-  const row = db
-    .prepare(
-      `
-      SELECT
-        id,
-        username,
-        display_name AS displayName,
-        role,
-        password_hash AS passwordHash,
-        is_active AS isActive
-      FROM users
-      WHERE LOWER(username) = ?
-      LIMIT 1
-      `,
-    )
-    .get(username) as RawUserRow | undefined;
+  const row = await db.get<RawUserRow>(
+    `
+    SELECT
+      id,
+      username,
+      display_name AS displayName,
+      role,
+      password_hash AS passwordHash,
+      is_active AS isActive
+    FROM users
+    WHERE LOWER(username) = ?
+    LIMIT 1
+    `,
+    username,
+  );
 
   if (!row || row.isActive !== 1 || !verifyPassword(password, row.passwordHash)) {
     throw new AppError(401, 'Username atau password salah.', 'INVALID_CREDENTIALS');
   }
 
   // Prune expired sessions opportunistically during login.
-  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowUtc);
+  await db.run('DELETE FROM sessions WHERE expires_at <= ?', nowUtc);
 
   const sessionToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashSessionToken(sessionToken);
   const expiresAtUtc = new Date(Date.parse(nowUtc) + SESSION_TTL_SECONDS * 1000).toISOString();
 
-  db.prepare(
+  await db.run(
     `
     INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
     VALUES (?, ?, ?, ?)
     `,
-  ).run(tokenHash, row.id, expiresAtUtc, nowUtc);
+    tokenHash,
+    row.id,
+    expiresAtUtc,
+    nowUtc,
+  );
 
   return {
     user: {
@@ -197,49 +199,46 @@ export function authenticateUser(
 /**
  * Resolves an active, non-expired user from a raw session cookie token.
  */
-export function getUserBySessionToken(
-  db: DatabaseSync,
+export async function getUserBySessionToken(
+  db: DbExecutor,
   rawToken: string,
   nowUtc = getNowUtcIso(),
-): AuthenticatedUser | null {
+): Promise<AuthenticatedUser | null> {
   if (!rawToken || rawToken.length < 16) {
     return null;
   }
 
   const tokenHash = hashSessionToken(rawToken);
-  const row = db
-    .prepare(
-      `
-      SELECT
-        u.id,
-        u.username,
-        u.display_name AS displayName,
-        u.role,
-        u.is_active AS isActive,
-        s.expires_at AS expiresAt
-      FROM sessions s
-      JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ?
-      LIMIT 1
-      `,
-    )
-    .get(tokenHash) as
-    | {
-        id: number;
-        username: string;
-        displayName: string;
-        role: UserRole;
-        isActive: number;
-        expiresAt: string;
-      }
-    | undefined;
+  const row = await db.get<{
+    id: number;
+    username: string;
+    displayName: string;
+    role: UserRole;
+    isActive: number;
+    expiresAt: string;
+  }>(
+    `
+    SELECT
+      u.id,
+      u.username,
+      u.display_name AS displayName,
+      u.role,
+      u.is_active AS isActive,
+      s.expires_at AS expiresAt
+    FROM sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ?
+    LIMIT 1
+    `,
+    tokenHash,
+  );
 
   if (!row) {
     return null;
   }
 
   if (row.isActive !== 1 || row.expiresAt <= nowUtc) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+    await db.run('DELETE FROM sessions WHERE token_hash = ?', tokenHash);
     return null;
   }
 
@@ -254,10 +253,13 @@ export function getUserBySessionToken(
 /**
  * Immediately revokes a persisted session token on logout.
  */
-export function revokeSessionToken(db: DatabaseSync, rawToken: string | undefined): void {
+export async function revokeSessionToken(
+  db: DbExecutor,
+  rawToken: string | undefined,
+): Promise<void> {
   if (!rawToken) {
     return;
   }
   const tokenHash = hashSessionToken(rawToken);
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  await db.run('DELETE FROM sessions WHERE token_hash = ?', tokenHash);
 }

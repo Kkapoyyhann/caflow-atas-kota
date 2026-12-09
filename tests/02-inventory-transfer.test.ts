@@ -9,16 +9,16 @@ import {
 import { AppError } from '../server/utils/errors.js';
 import { createTempDb } from './helpers.js';
 
-test('Prompt 2: warehouse transfer 1 kg to Barista, idempotent retry, and rejected 1,001 g', () => {
-  const ctx = createTempDb();
+test('Prompt 2: warehouse transfer 1 kg to Barista, idempotent retry, and rejected 1,001 g', async () => {
+  const ctx = await createTempDb();
   try {
-    const beans = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
+    const beans = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
     assert.equal(beans.warehouseQuantity, 2000);
     assert.equal(beans.operationsQuantity, 0);
 
     // 1. Transfer 1 kg -> Barista
     const transferRequestId = 'req-transfer-demo-001';
-    const transfer = transferWarehouseToOperations(ctx.db, {
+    const transfer = await transferWarehouseToOperations(ctx.db, {
       ingredientId: beans.id,
       quantity: 1,
       unit: 'kg',
@@ -48,8 +48,8 @@ test('Prompt 2: warehouse transfer 1 kg to Barista, idempotent retry, and reject
     assert.equal(outMove.recordedBy, 'Gudang - Dimas');
 
     // 2. Retry same requestId -> no double posting
-    const movementCountBeforeRetry = listStockMovements(ctx.db).length;
-    const retry = transferWarehouseToOperations(ctx.db, {
+    const movementCountBeforeRetry = (await listStockMovements(ctx.db)).length;
+    const retry = await transferWarehouseToOperations(ctx.db, {
       ingredientId: beans.id,
       quantity: 1,
       unit: 'kg',
@@ -61,10 +61,10 @@ test('Prompt 2: warehouse transfer 1 kg to Barista, idempotent retry, and reject
     assert.equal(retry.referenceCode, transfer.referenceCode);
     assert.equal(retry.balances.warehouseQuantity, 1000);
     assert.equal(retry.balances.operationsQuantity, 1000);
-    assert.equal(listStockMovements(ctx.db).length, movementCountBeforeRetry);
+    assert.equal((await listStockMovements(ctx.db)).length, movementCountBeforeRetry);
 
     // 3. Attempt to transfer 1,001 g -> rejected, balances and movement count unchanged
-    assert.throws(
+    await assert.rejects(
       () =>
         transferWarehouseToOperations(ctx.db, {
           ingredientId: beans.id,
@@ -82,25 +82,25 @@ test('Prompt 2: warehouse transfer 1 kg to Barista, idempotent retry, and reject
       },
     );
 
-    const beansAfterRejected = listInventory(ctx.db).find((i) => i.code === 'ING-BEANS-01')!;
+    const beansAfterRejected = (await listInventory(ctx.db)).find((i) => i.code === 'ING-BEANS-01')!;
     assert.equal(beansAfterRejected.warehouseQuantity, 1000);
     assert.equal(beansAfterRejected.operationsQuantity, 1000);
-    assert.equal(listStockMovements(ctx.db).length, movementCountBeforeRetry);
+    assert.equal((await listStockMovements(ctx.db)).length, movementCountBeforeRetry);
   } finally {
     ctx.cleanup();
   }
 });
 
-test('Prompt 2: warehouse receipt, unit conversion, and invalid unit/fractional pcs rejection', () => {
-  const ctx = createTempDb();
+test('Prompt 2: warehouse receipt, unit conversion, and invalid unit/fractional pcs rejection', async () => {
+  const ctx = await createTempDb();
   try {
-    const items = listInventory(ctx.db);
+    const items = await listInventory(ctx.db);
     const beans = items.find((i) => i.code === 'ING-BEANS-01')!;
     const milk = items.find((i) => i.code === 'ING-MILK-01')!;
     const cup = items.find((i) => i.code === 'ING-CUP-01')!;
 
     // Receipt in liters converted once to ml
-    const rcv = recordWarehouseReceipt(ctx.db, {
+    const rcv = await recordWarehouseReceipt(ctx.db, {
       ingredientId: milk.id,
       quantity: 2.5,
       unit: 'L',
@@ -111,7 +111,7 @@ test('Prompt 2: warehouse receipt, unit conversion, and invalid unit/fractional 
     assert.equal(rcv.balances.warehouseQuantity, 7500);
 
     // Retry same receipt requestId -> idempotent
-    const rcvReplay = recordWarehouseReceipt(ctx.db, {
+    const rcvReplay = await recordWarehouseReceipt(ctx.db, {
       ingredientId: milk.id,
       quantity: 2.5,
       unit: 'L',
@@ -122,7 +122,7 @@ test('Prompt 2: warehouse receipt, unit conversion, and invalid unit/fractional 
     assert.equal(rcvReplay.balances.warehouseQuantity, 7500);
 
     // Incompatible unit (liter for gram ingredient)
-    assert.throws(
+    await assert.rejects(
       () =>
         transferWarehouseToOperations(ctx.db, {
           ingredientId: beans.id,
@@ -135,7 +135,7 @@ test('Prompt 2: warehouse receipt, unit conversion, and invalid unit/fractional 
     );
 
     // Fractional pieces rejected
-    assert.throws(
+    await assert.rejects(
       () =>
         transferWarehouseToOperations(ctx.db, {
           ingredientId: cup.id,
